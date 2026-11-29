@@ -20,7 +20,10 @@ namespace RaftAtlas.Ui
             internal Image Icon;
             internal Text Label;
             internal float LastX = float.NaN;
-            internal string LastText = "";
+            internal float LastAlpha = float.NaN;
+            internal Color LastTint;
+            internal int LastDist = int.MinValue;
+            internal string LastBaseLabel;
         }
 
         private sealed class WorldBadge
@@ -30,13 +33,16 @@ namespace RaftAtlas.Ui
             internal Text Label;
             internal float LastX = float.NaN;
             internal float LastY = float.NaN;
-            internal string LastText = "";
+            internal int LastDist = int.MinValue;
+            internal string LastBaseName;
+            internal Color LastTint;
             internal bool LastActive;
         }
 
         private readonly WorldCoords coords;
         private readonly IMapDataSource data;
 
+        private Camera cachedMainCam;
         private GameObject canvasGo;
         private RectTransform barRoot;
         private RectTransform stripRect;
@@ -44,6 +50,8 @@ namespace RaftAtlas.Ui
         private readonly List<Text> cardinalTexts = new List<Text>();
         private readonly List<Color> cardinalBaseColors = new List<Color>();
         private readonly List<float> cardinalAngles = new List<float>();
+        private readonly List<float> cardinalLastX = new List<float>();
+        private readonly List<float> cardinalLastAlpha = new List<float>();
 
         private readonly List<CompassBlip> blipPool = new List<CompassBlip>();
         private readonly List<WorldBadge> badgePool = new List<WorldBadge>();
@@ -75,12 +83,15 @@ namespace RaftAtlas.Ui
         {
             if (canvasGo != null) Object.Destroy(canvasGo);
             canvasGo = null;
+            cachedMainCam = null;
             barRoot = null;
             stripRect = null;
             cardinalTicks.Clear();
             cardinalTexts.Clear();
             cardinalBaseColors.Clear();
             cardinalAngles.Clear();
+            cardinalLastX.Clear();
+            cardinalLastAlpha.Clear();
             blipPool.Clear();
             badgePool.Clear();
             built = false;
@@ -155,6 +166,8 @@ namespace RaftAtlas.Ui
                 cardinalTexts.Add(txt);
                 cardinalBaseColors.Add(baseCol);
                 cardinalAngles.Add(angle);
+                cardinalLastX.Add(float.NaN);
+                cardinalLastAlpha.Add(float.NaN);
             }
         }
 
@@ -171,15 +184,24 @@ namespace RaftAtlas.Ui
                 if (rt.gameObject.activeSelf != vis) rt.gameObject.SetActive(vis);
                 if (vis)
                 {
-                    var pos = rt.anchoredPosition;
-                    pos.x = diff * pxPerDeg;
-                    rt.anchoredPosition = pos;
+                    float x = diff * pxPerDeg;
+                    if (float.IsNaN(cardinalLastX[i]) || Mathf.Abs(cardinalLastX[i] - x) > 0.25f)
+                    {
+                        cardinalLastX[i] = x;
+                        var pos = rt.anchoredPosition;
+                        pos.x = x;
+                        rt.anchoredPosition = pos;
+                    }
 
                     float norm = Mathf.Abs(diff) / (FovDegrees * 0.52f);
                     float edgeAlpha = Mathf.Clamp01(1f - norm * norm);
-                    Color c = cardinalBaseColors[i];
-                    c.a *= edgeAlpha;
-                    cardinalTexts[i].color = c;
+                    if (float.IsNaN(cardinalLastAlpha[i]) || Mathf.Abs(cardinalLastAlpha[i] - edgeAlpha) > 0.008f)
+                    {
+                        cardinalLastAlpha[i] = edgeAlpha;
+                        Color c = cardinalBaseColors[i];
+                        c.a *= edgeAlpha;
+                        cardinalTexts[i].color = c;
+                    }
                 }
             }
 
@@ -190,14 +212,14 @@ namespace RaftAtlas.Ui
                 float dist = HorizontalDist(data.RaftAbsPos, data.PlayerAbsPos);
                 if (dist > 35f)
                 {
-                    PlaceBlip(ref blipIdx, "raft", data.RaftAbsPos, Color.white, $"{Mathf.RoundToInt(dist)}m", yaw, pxPerDeg);
+                    PlaceBlip(ref blipIdx, "raft", data.RaftAbsPos, Color.white, null, Mathf.RoundToInt(dist), yaw, pxPerDeg);
                 }
             }
 
             var mates = data.Teammates;
             for (int i = 0; i < mates.Count; i++)
             {
-                PlaceBlip(ref blipIdx, "player", mates[i].AbsPos, new Color(0.45f, 0.92f, 1f, 1f), mates[i].Name, yaw, pxPerDeg);
+                PlaceBlip(ref blipIdx, "player", mates[i].AbsPos, new Color(0.45f, 0.92f, 1f, 1f), mates[i].Name, int.MinValue, yaw, pxPerDeg);
             }
 
             var markers = data.Markers;
@@ -205,7 +227,7 @@ namespace RaftAtlas.Ui
             {
                 var m = markers[i];
                 if (!m.Tracked) continue;
-                PlaceBlip(ref blipIdx, MarkerKey(m.Icon), m.GetAbsPos(), Color.white, m.Name, yaw, pxPerDeg);
+                PlaceBlip(ref blipIdx, MarkerKey(m.Icon), m.GetAbsPos(), Color.white, m.Name, int.MinValue, yaw, pxPerDeg);
             }
 
             for (int i = blipIdx; i < blipPool.Count; i++)
@@ -215,7 +237,7 @@ namespace RaftAtlas.Ui
             }
         }
 
-        private void PlaceBlip(ref int idx, string spriteKey, Vector3 targetAbsPos, Color tint, string label, float yaw, float pxPerDeg)
+        private void PlaceBlip(ref int idx, string spriteKey, Vector3 targetAbsPos, Color tint, string baseLabel, int distMeters, float yaw, float pxPerDeg)
         {
             Vector3 delta = targetAbsPos - data.PlayerAbsPos;
             delta.y = 0f;
@@ -234,30 +256,48 @@ namespace RaftAtlas.Ui
 
             var sp = EmbeddedTextures.GetSprite(spriteKey);
             if (blip.Icon.sprite != sp) blip.Icon.sprite = sp;
-            Color iconCol = tint;
-            iconCol.a *= edgeAlpha;
-            blip.Icon.color = iconCol;
-            blip.Label.color = new Color(0.24f, 0.15f, 0.08f, 0.92f * edgeAlpha);
+
+            if (float.IsNaN(blip.LastAlpha) || Mathf.Abs(blip.LastAlpha - edgeAlpha) > 0.008f || blip.LastTint != tint)
+            {
+                blip.LastAlpha = edgeAlpha;
+                blip.LastTint = tint;
+                Color iconCol = tint;
+                iconCol.a *= edgeAlpha;
+                blip.Icon.color = iconCol;
+                blip.Label.color = new Color(0.24f, 0.15f, 0.08f, 0.92f * edgeAlpha);
+            }
 
             if (float.IsNaN(blip.LastX) || Mathf.Abs(blip.LastX - x) > 0.5f)
             {
                 blip.LastX = x;
                 blip.Root.anchoredPosition = new Vector2(x, 6f);
             }
-            if (blip.LastText != label)
+
+            if (blip.LastDist != distMeters || !string.Equals(blip.LastBaseLabel, baseLabel, System.StringComparison.Ordinal))
             {
-                blip.LastText = label;
-                blip.Label.text = label;
+                blip.LastDist = distMeters;
+                blip.LastBaseLabel = baseLabel;
+                blip.Label.text = distMeters != int.MinValue
+                    ? (string.IsNullOrEmpty(baseLabel) ? $"{distMeters}m" : $"{baseLabel} {distMeters}m")
+                    : (baseLabel ?? "");
             }
         }
 
         private void Update3DBadges(bool mapOpen)
         {
-            var cam = Camera.main;
+            if (cachedMainCam == null || !cachedMainCam.isActiveAndEnabled)
+                cachedMainCam = Camera.main;
+            var cam = cachedMainCam;
             if (mapOpen || cam == null)
             {
                 for (int i = 0; i < badgePool.Count; i++)
-                    if (badgePool[i].Root.gameObject.activeSelf) badgePool[i].Root.gameObject.SetActive(false);
+                {
+                    if (badgePool[i].LastActive)
+                    {
+                        badgePool[i].LastActive = false;
+                        badgePool[i].Root.gameObject.SetActive(false);
+                    }
+                }
                 return;
             }
 
@@ -268,7 +308,7 @@ namespace RaftAtlas.Ui
                 float dist = HorizontalDist(mates[i].AbsPos, data.PlayerAbsPos);
                 if (dist < 10f) continue;
                 PlaceWorldBadge(ref idx, cam, "player", mates[i].AbsPos + Vector3.up * 2.2f,
-                    $"{mates[i].Name}  {Mathf.RoundToInt(dist)}m", new Color(0.5f, 0.94f, 1f, 1f), clampToEdge: true);
+                    mates[i].Name, Mathf.RoundToInt(dist), new Color(0.5f, 0.94f, 1f, 1f), clampToEdge: true);
             }
 
             var markers = data.Markers;
@@ -279,7 +319,7 @@ namespace RaftAtlas.Ui
                 float dist = HorizontalDist(m.GetAbsPos(), data.PlayerAbsPos);
                 string title = string.IsNullOrEmpty(m.Name) ? "Marker" : m.Name;
                 PlaceWorldBadge(ref idx, cam, MarkerKey(m.Icon), m.GetAbsPos() + Vector3.up * 3f,
-                    $"{title}  {Mathf.RoundToInt(dist)}m", Color.white, clampToEdge: false);
+                    title, Mathf.RoundToInt(dist), Color.white, clampToEdge: false);
             }
 
             for (int i = idx; i < badgePool.Count; i++)
@@ -292,7 +332,7 @@ namespace RaftAtlas.Ui
             }
         }
 
-        private void PlaceWorldBadge(ref int idx, Camera cam, string spriteKey, Vector3 absWorldPos, string text, Color tint, bool clampToEdge)
+        private void PlaceWorldBadge(ref int idx, Camera cam, string spriteKey, Vector3 absWorldPos, string baseName, int distMeters, Color tint, bool clampToEdge)
         {
             Vector3 unityPos = coords.ToUnity(absWorldPos);
             Vector3 vp = cam.WorldToViewportPoint(unityPos);
@@ -319,7 +359,11 @@ namespace RaftAtlas.Ui
 
             var sp = EmbeddedTextures.GetSprite(spriteKey);
             if (badge.Icon.sprite != sp) badge.Icon.sprite = sp;
-            badge.Icon.color = tint;
+            if (badge.LastTint != tint)
+            {
+                badge.LastTint = tint;
+                badge.Icon.color = tint;
+            }
 
             if (float.IsNaN(badge.LastX) || Mathf.Abs(badge.LastX - sx) > 0.8f || Mathf.Abs(badge.LastY - sy) > 0.8f)
             {
@@ -328,10 +372,11 @@ namespace RaftAtlas.Ui
                 badge.Root.anchoredPosition = new Vector2(sx, sy);
             }
 
-            if (badge.LastText != text)
+            if (badge.LastDist != distMeters || !string.Equals(badge.LastBaseName, baseName, System.StringComparison.Ordinal))
             {
-                badge.LastText = text;
-                badge.Label.text = text;
+                badge.LastDist = distMeters;
+                badge.LastBaseName = baseName;
+                badge.Label.text = $"{baseName}  {distMeters}m";
             }
         }
 

@@ -43,8 +43,11 @@ namespace RaftAtlas.Core
         private readonly WorldCoords coords;
         private readonly SaveStore store;
         private readonly List<ActiveIsland> activeIslands = new List<ActiveIsland>();
+        private readonly List<ActiveIsland> activeIslandPool = new List<ActiveIsland>();
         private readonly List<RemoteTeammate> teammates = new List<RemoteTeammate>();
+        private readonly List<RemoteTeammate> teammatePool = new List<RemoteTeammate>();
 
+        private Camera cachedMainCam;
         private float nextSampleTime;
         private Vector3 lastSampleAbsPos = new Vector3(float.NaN, 0f, 0f);
 
@@ -82,12 +85,14 @@ namespace RaftAtlas.Core
 
             nextSampleTime = 0f;
             lastSampleAbsPos = new Vector3(float.NaN, 0f, 0f);
+            UpdateRealtimeTransforms();
             SampleNow();
         }
 
         internal void OnWorldUnloaded()
         {
             InWorld = false;
+            cachedMainCam = null;
             coords.Reset();
             store.UnloadWorld();
             activeIslands.Clear();
@@ -117,8 +122,9 @@ namespace RaftAtlas.Core
             if (localPlayer != null)
             {
                 PlayerAbsPos = coords.ToAbs(localPlayer.transform.position);
-                var cam = Camera.main;
-                PlayerYawDeg = cam != null ? cam.transform.eulerAngles.y : localPlayer.transform.eulerAngles.y;
+                if (cachedMainCam == null || !cachedMainCam.isActiveAndEnabled)
+                    cachedMainCam = Camera.main;
+                PlayerYawDeg = cachedMainCam != null ? cachedMainCam.transform.eulerAngles.y : localPlayer.transform.eulerAngles.y;
             }
 
             var raft = ComponentManager<Raft>.Value;
@@ -136,6 +142,7 @@ namespace RaftAtlas.Core
             teammates.Clear();
             if (network != null && network.remoteUsers != null)
             {
+                int mateIdx = 0;
                 foreach (var pair in network.remoteUsers)
                 {
                     var peer = pair.Value;
@@ -143,19 +150,26 @@ namespace RaftAtlas.Core
                     string name = peer.characterSettings != null && !string.IsNullOrEmpty(peer.characterSettings.Name)
                         ? peer.characterSettings.Name
                         : "Teammate";
-                    teammates.Add(new RemoteTeammate
+                    RemoteTeammate tm;
+                    if (mateIdx < teammatePool.Count)
                     {
-                        Name = name,
-                        AbsPos = coords.ToAbs(peer.transform.position),
-                    });
+                        tm = teammatePool[mateIdx];
+                    }
+                    else
+                    {
+                        tm = new RemoteTeammate();
+                        teammatePool.Add(tm);
+                    }
+                    mateIdx++;
+                    tm.Name = name;
+                    tm.AbsPos = coords.ToAbs(peer.transform.position);
+                    teammates.Add(tm);
                 }
             }
         }
 
         private void SampleNow()
         {
-            UpdateRealtimeTransforms();
-
             if (float.IsNaN(lastSampleAbsPos.x) || (PlayerAbsPos - lastSampleAbsPos).sqrMagnitude >= 64f)
             {
                 lastSampleAbsPos = PlayerAbsPos;
@@ -175,6 +189,7 @@ namespace RaftAtlas.Core
             if (chunkManager == null || chunkManager.chunkPoints == null) return;
 
             List<ChunkPointType> unlockedTypes = NoteBook.unlockedChunkPointType;
+            int islandIdx = 0;
 
             foreach (var pair in chunkManager.chunkPoints)
             {
@@ -201,13 +216,22 @@ namespace RaftAtlas.Core
                     {
                         float radius = EstimateIslandRadius(type);
                         bool explored = store.IsExplored(absPos.x, absPos.z);
-                        activeIslands.Add(new ActiveIsland
+                        ActiveIsland ai;
+                        if (islandIdx < activeIslandPool.Count)
                         {
-                            Type = type,
-                            AbsPos = absPos,
-                            ApproxRadius = radius,
-                            Explored = explored,
-                        });
+                            ai = activeIslandPool[islandIdx];
+                        }
+                        else
+                        {
+                            ai = new ActiveIsland();
+                            activeIslandPool.Add(ai);
+                        }
+                        islandIdx++;
+                        ai.Type = type;
+                        ai.AbsPos = absPos;
+                        ai.ApproxRadius = radius;
+                        ai.Explored = explored;
+                        activeIslands.Add(ai);
                     }
                 }
             }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.4, 2026-11-29
+
+### Performance
+- Pooled `ActiveIsland` and `RemoteTeammate` objects in `WorldTracker` and cached `Camera.main` to eliminate per-frame GC allocations.
+- Added dirty checks and integer-distance string caching in `CompassBarHud` so static HUD frames skip Canvas rebuilds and text allocations.
+- Offloaded periodic world-save JSON serialization and file writes to a background thread in `SaveStore` (30s interval) while keeping synchronous flush on world unload.
+- Made embedded UI textures non-readable after GPU upload (except `parchment_tex` used for fog sampling) to halve texture memory footprint.
+- Reused map node click listeners without per-frame closures, added dirty checks, throttled fog redraws during dragging, and cut fog hash lookups by skipping interior neighbor checks.
+
 ## 0.1.3, 2026-11-29
 
 ### Changed

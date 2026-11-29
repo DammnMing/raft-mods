@@ -34,7 +34,7 @@ namespace RaftAtlas.Assets
         private static readonly Dictionary<string, Sprite> SpriteCache = new Dictionary<string, Sprite>(StringComparer.Ordinal);
         private static readonly Dictionary<string, Texture2D> TextureCache = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
 
-        internal static Texture2D GetTexture(string key, TextureWrapMode wrapMode = TextureWrapMode.Clamp)
+        internal static Texture2D GetTexture(string key, TextureWrapMode wrapMode = TextureWrapMode.Clamp, bool readable = false)
         {
             if (string.IsNullOrEmpty(key)) return null;
             Texture2D cached;
@@ -49,7 +49,7 @@ namespace RaftAtlas.Assets
             var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             tex.filterMode = FilterMode.Bilinear;
             tex.wrapMode = wrapMode;
-            if (!tex.LoadImage(raw)) { UnityEngine.Object.Destroy(tex); return null; }
+            if (!tex.LoadImage(raw, !readable)) { UnityEngine.Object.Destroy(tex); return null; }
             TextureCache[key] = tex;
             return tex;
         }

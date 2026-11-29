@@ -34,6 +34,14 @@ namespace RaftAtlas.Ui
             internal Text Label;
             internal Button ClickBtn;
             internal bool Active;
+            internal Sprite LastSprite;
+            internal string LastText;
+            internal Color LastLabelColor;
+            internal float LastSize = -1f;
+            internal Vector2 LastPos = new Vector2(float.NaN, 0f);
+            internal bool LastInteractable;
+            internal StoryIslandRecord BoundStory;
+            internal AtlasMarker BoundMarker;
         }
 
         internal static bool InputLocked { get; private set; }
@@ -93,6 +101,10 @@ namespace RaftAtlas.Ui
         private int lastFogRev = -1;
         private Vector2 lastFogCenter = new Vector2(float.NaN, 0f);
         private float lastFogZoom = -1f;
+        private float nextFogDragTime;
+        private bool fogDeferredWhileDragging;
+        private bool needsSiblingOrderRefresh = true;
+        private bool cachedIsZh;
 
         private CursorLockMode prevLockMode;
         private bool prevCursorVisible;
@@ -131,6 +143,8 @@ namespace RaftAtlas.Ui
             if (infoCard != null) infoCard.gameObject.SetActive(false);
             if (editorCard != null) editorCard.gameObject.SetActive(false);
             if (canvasGo != null) canvasGo.SetActive(true);
+            needsSiblingOrderRefresh = true;
+            fogDeferredWhileDragging = false;
             ForceFogRedraw();
         }
 
@@ -253,9 +267,10 @@ namespace RaftAtlas.Ui
         {
             built = true;
             bool zh = UiHelpers.IsChineseLocale();
+            cachedIsZh = zh;
 
             var oceanTex = EmbeddedTextures.GetTexture("ocean_tex", TextureWrapMode.Repeat);
-            var parchmentTex = EmbeddedTextures.GetTexture("parchment_tex", TextureWrapMode.Repeat);
+            var parchmentTex = EmbeddedTextures.GetTexture("parchment_tex", TextureWrapMode.Repeat, readable: true);
             if (parchmentTex != null)
             {
                 parchmentTexW = parchmentTex.width;
@@ -706,13 +721,24 @@ namespace RaftAtlas.Ui
         private void RefreshFogIfNeeded()
         {
             if (fogTexture == null) return;
-            if (lastFogRev == data.FogRevision &&
-                Mathf.Abs(lastFogZoom - zoom) < 0.001f &&
-                !float.IsNaN(lastFogCenter.x) &&
-                (lastFogCenter - viewCenterAbs).sqrMagnitude < 1f)
+            bool revChanged = lastFogRev != data.FogRevision;
+            bool zoomChanged = Mathf.Abs(lastFogZoom - zoom) >= 0.001f;
+            bool centerChanged = float.IsNaN(lastFogCenter.x) || (lastFogCenter - viewCenterAbs).sqrMagnitude >= 1f;
+
+            if (!revChanged && !zoomChanged && !centerChanged && !fogDeferredWhileDragging)
             {
                 return;
             }
+
+            if (dragging && !revChanged && !zoomChanged && Time.unscaledTime < nextFogDragTime)
+            {
+                fogDeferredWhileDragging = true;
+                return;
+            }
+
+            fogDeferredWhileDragging = false;
+            if (dragging)
+                nextFogDragTime = Time.unscaledTime + 0.04f;
 
             lastFogRev = data.FogRevision;
             lastFogZoom = zoom;
@@ -723,14 +749,24 @@ namespace RaftAtlas.Ui
             float worldH = MapHeight * mpp;
             float startX = viewCenterAbs.x - worldW * 0.5f;
             float startZ = viewCenterAbs.y - worldH * 0.5f;
+            float stepX = worldW / FogTexWidth;
+            float stepZ = worldH / FogTexHeight;
 
             var fallbackFog = new Color32(228, 206, 165, 245);
             var clear = new Color32(0, 0, 0, 0);
             bool hasParchment = parchmentPixels != null && parchmentTexW > 0 && parchmentTexH > 0;
+            const float cellSize = SaveStore.FogCellSize;
+            const float featherM = 28f;
+            float maxRem = cellSize - featherM;
 
             for (int py = 0; py < FogTexHeight; py++)
             {
-                float wz = startZ + ((py + 0.5f) / FogTexHeight) * worldH;
+                float wz = startZ + (py + 0.5f) * stepZ;
+                int cz = Mathf.FloorToInt(wz / cellSize);
+                float remZ = wz - cz * cellSize;
+                bool checkNegZ = remZ < featherM;
+                bool checkPosZ = remZ > maxRem;
+
                 int rowOffset = py * FogTexWidth;
                 int pRow = 0;
                 if (hasParchment)
@@ -742,14 +778,16 @@ namespace RaftAtlas.Ui
 
                 for (int px = 0; px < FogTexWidth; px++)
                 {
-                    float wx = startX + ((px + 0.5f) / FogTexWidth) * worldW;
-                    // 5-tap feathering to eliminate blocky pixel stairs along exploration edge
-                    int fogCount = data.IsExplored(wx, wz) ? 0 : 2;
-                    const float featherM = 28f;
-                    if (!data.IsExplored(wx + featherM, wz)) fogCount++;
-                    if (!data.IsExplored(wx - featherM, wz)) fogCount++;
-                    if (!data.IsExplored(wx, wz + featherM)) fogCount++;
-                    if (!data.IsExplored(wx, wz - featherM)) fogCount++;
+                    float wx = startX + (px + 0.5f) * stepX;
+                    int cx = Mathf.FloorToInt(wx / cellSize);
+                    float remX = wx - cx * cellSize;
+
+                    bool centerExplored = store.IsExploredCell(cx, cz);
+                    int fogCount = centerExplored ? 0 : 2;
+                    if (!(checkPosZ ? store.IsExploredCell(cx, cz + 1) : centerExplored)) fogCount++;
+                    if (!(checkNegZ ? store.IsExploredCell(cx, cz - 1) : centerExplored)) fogCount++;
+                    if (!(remX > maxRem ? store.IsExploredCell(cx + 1, cz) : centerExplored)) fogCount++;
+                    if (!(remX < featherM ? store.IsExploredCell(cx - 1, cz) : centerExplored)) fogCount++;
 
                     if (fogCount == 0)
                     {
@@ -788,9 +826,10 @@ namespace RaftAtlas.Ui
 
         private void RefreshMapNodes()
         {
-            bool zh = UiHelpers.IsChineseLocale();
+            bool zh = cachedIsZh;
             float iconScale = Mathf.Clamp(0.68f + zoom * 0.42f, 0.72f, 1.85f);
             int poolIdx = 0;
+            int prevPoolCount = nodePool.Count;
 
             // Active regular islands (dynamic: disappear when Raft unloads them)
             var islands = data.ActiveIslands;
@@ -802,15 +841,18 @@ namespace RaftAtlas.Ui
                 if (!IsInViewport(lp, 90f)) continue;
                 float sizePx = Mathf.Clamp((isl.ApproxRadius * 2f) / CurrentMetersPerPixel(), 44f * iconScale, 112f * iconScale);
                 var node = AcquireNode(ref poolIdx);
-                node.Root.anchoredPosition = lp;
-                node.Root.sizeDelta = new Vector2(sizePx, sizePx);
-                node.Icon.sprite = EmbeddedTextures.GetSprite("island");
-                node.Icon.color = Color.white;
-                node.Label.text = StoryLandmarks.RegularIslandName(isl.Type, zh);
-                node.Label.color = WarmCreamText;
-                node.Label.rectTransform.anchoredPosition = new Vector2(0f, -sizePx * 0.56f);
-                node.ClickBtn.onClick.RemoveAllListeners();
-                node.ClickBtn.interactable = false;
+                ApplyNodeVisual(
+                    node,
+                    lp,
+                    sizePx,
+                    -sizePx * 0.56f,
+                    EmbeddedTextures.GetSprite("island"),
+                    Color.white,
+                    StoryLandmarks.RegularIslandName(isl.Type, zh),
+                    WarmCreamText,
+                    interactable: false,
+                    story: null,
+                    marker: null);
             }
 
             // Persistent story islands (spoiler-free silhouette until unlocked, dedicated hand-drawn landmark once unlocked)
@@ -823,22 +865,23 @@ namespace RaftAtlas.Ui
                 StoryLandmarkInfo info;
                 StoryLandmarks.TryGet(rec.GetChunkType(), out info);
 
-                var node = AcquireNode(ref poolIdx);
-                node.Root.anchoredPosition = lp;
-                node.Root.sizeDelta = new Vector2(storySize, storySize);
                 string unlockedKey = (info != null && !string.IsNullOrEmpty(info.SpriteKey)) ? info.SpriteKey : "story_unlocked";
-                node.Icon.sprite = EmbeddedTextures.GetSprite(rec.Unlocked ? unlockedKey : "story_locked");
-                node.Icon.color = Color.white;
-
                 string title = rec.Unlocked && info != null ? (zh ? info.NameZh : info.NameEn) : "???";
-                node.Label.text = title;
-                node.Label.color = rec.Unlocked ? new Color(1f, 0.90f, 0.50f, 1f) : new Color(0.95f, 0.88f, 0.72f, 0.95f);
-                node.Label.rectTransform.anchoredPosition = new Vector2(0f, -storySize * 0.58f);
+                Color col = rec.Unlocked ? new Color(1f, 0.90f, 0.50f, 1f) : new Color(0.95f, 0.88f, 0.72f, 0.95f);
 
-                var capturedRec = rec;
-                node.ClickBtn.onClick.RemoveAllListeners();
-                node.ClickBtn.interactable = true;
-                node.ClickBtn.onClick.AddListener(() => ShowStoryInfo(capturedRec));
+                var node = AcquireNode(ref poolIdx);
+                ApplyNodeVisual(
+                    node,
+                    lp,
+                    storySize,
+                    -storySize * 0.58f,
+                    EmbeddedTextures.GetSprite(rec.Unlocked ? unlockedKey : "story_locked"),
+                    Color.white,
+                    title,
+                    col,
+                    interactable: true,
+                    story: rec,
+                    marker: null);
             }
 
             // Custom waypoints
@@ -850,17 +893,18 @@ namespace RaftAtlas.Ui
                 Vector2 lp = WorldToLocal(m.GetAbsPos());
                 if (!IsInViewport(lp, 70f)) continue;
                 var node = AcquireNode(ref poolIdx);
-                node.Root.anchoredPosition = lp;
-                node.Root.sizeDelta = new Vector2(markerSize, markerSize);
-                node.Icon.sprite = EmbeddedTextures.GetSprite(CompassBarHud.MarkerKey(m.Icon));
-                node.Icon.color = Color.white;
-                node.Label.text = m.Name ?? "";
-                node.Label.color = WarmCreamText;
-                node.Label.rectTransform.anchoredPosition = new Vector2(0f, -markerSize * 0.62f);
-                var captured = m;
-                node.ClickBtn.onClick.RemoveAllListeners();
-                node.ClickBtn.interactable = true;
-                node.ClickBtn.onClick.AddListener(() => OpenMarkerEditor(captured, captured.GetAbsPos()));
+                ApplyNodeVisual(
+                    node,
+                    lp,
+                    markerSize,
+                    -markerSize * 0.62f,
+                    EmbeddedTextures.GetSprite(CompassBarHud.MarkerKey(m.Icon)),
+                    Color.white,
+                    m.Name ?? "",
+                    WarmCreamText,
+                    interactable: true,
+                    story: null,
+                    marker: m);
             }
 
             // Teammates
@@ -871,15 +915,18 @@ namespace RaftAtlas.Ui
                 Vector2 lp = WorldToLocal(mates[i].AbsPos);
                 if (!IsInViewport(lp, 70f)) continue;
                 var node = AcquireNode(ref poolIdx);
-                node.Root.anchoredPosition = lp;
-                node.Root.sizeDelta = new Vector2(mateSize, mateSize);
-                node.Icon.sprite = EmbeddedTextures.GetSprite("player");
-                node.Icon.color = new Color(0.55f, 0.95f, 1f, 1f);
-                node.Label.text = mates[i].Name;
-                node.Label.color = new Color(0.75f, 0.97f, 1f, 1f);
-                node.Label.rectTransform.anchoredPosition = new Vector2(0f, -mateSize * 0.62f);
-                node.ClickBtn.onClick.RemoveAllListeners();
-                node.ClickBtn.interactable = false;
+                ApplyNodeVisual(
+                    node,
+                    lp,
+                    mateSize,
+                    -mateSize * 0.62f,
+                    EmbeddedTextures.GetSprite("player"),
+                    new Color(0.55f, 0.95f, 1f, 1f),
+                    mates[i].Name,
+                    new Color(0.75f, 0.97f, 1f, 1f),
+                    interactable: false,
+                    story: null,
+                    marker: null);
             }
 
             for (int i = poolIdx; i < nodePool.Count; i++)
@@ -887,6 +934,8 @@ namespace RaftAtlas.Ui
                 if (nodePool[i].Active)
                 {
                     nodePool[i].Active = false;
+                    nodePool[i].BoundStory = null;
+                    nodePool[i].BoundMarker = null;
                     nodePool[i].Root.gameObject.SetActive(false);
                 }
             }
@@ -895,24 +944,104 @@ namespace RaftAtlas.Ui
             float raftSize = 54f * iconScale;
             if (data.HasRaft)
             {
-                raftNode.Root.gameObject.SetActive(true);
-                raftNode.Root.anchoredPosition = WorldToLocal(data.RaftAbsPos);
-                raftNode.Root.sizeDelta = new Vector2(raftSize, raftSize);
-                raftNode.Root.localEulerAngles = Vector3.zero;
-                raftNode.Label.rectTransform.anchoredPosition = new Vector2(0f, -raftSize * 0.60f);
-                raftNode.Root.SetAsLastSibling();
+                if (!raftNode.Root.gameObject.activeSelf) raftNode.Root.gameObject.SetActive(true);
+                Vector2 raftLp = WorldToLocal(data.RaftAbsPos);
+                if (float.IsNaN(raftNode.LastPos.x) || (raftNode.LastPos - raftLp).sqrMagnitude > 0.04f)
+                {
+                    raftNode.LastPos = raftLp;
+                    raftNode.Root.anchoredPosition = raftLp;
+                }
+                if (Mathf.Abs(raftNode.LastSize - raftSize) > 0.1f)
+                {
+                    raftNode.LastSize = raftSize;
+                    raftNode.Root.sizeDelta = new Vector2(raftSize, raftSize);
+                    raftNode.Label.rectTransform.anchoredPosition = new Vector2(0f, -raftSize * 0.60f);
+                }
             }
-            else
+            else if (raftNode.Root.gameObject.activeSelf)
             {
                 raftNode.Root.gameObject.SetActive(false);
             }
 
             float playerSize = 42f * iconScale;
-            playerNode.Root.anchoredPosition = WorldToLocal(data.PlayerAbsPos);
-            playerNode.Root.sizeDelta = new Vector2(playerSize, playerSize);
+            Vector2 playerLp = WorldToLocal(data.PlayerAbsPos);
+            if (float.IsNaN(playerNode.LastPos.x) || (playerNode.LastPos - playerLp).sqrMagnitude > 0.04f)
+            {
+                playerNode.LastPos = playerLp;
+                playerNode.Root.anchoredPosition = playerLp;
+            }
+            if (Mathf.Abs(playerNode.LastSize - playerSize) > 0.1f)
+            {
+                playerNode.LastSize = playerSize;
+                playerNode.Root.sizeDelta = new Vector2(playerSize, playerSize);
+                playerNode.Label.rectTransform.anchoredPosition = new Vector2(0f, playerSize * 0.64f);
+            }
             playerNode.Icon.rectTransform.localEulerAngles = new Vector3(0f, 0f, -data.PlayerYawDeg);
-            playerNode.Label.rectTransform.anchoredPosition = new Vector2(0f, playerSize * 0.64f);
-            playerNode.Root.SetAsLastSibling();
+
+            if (needsSiblingOrderRefresh || nodePool.Count != prevPoolCount)
+            {
+                needsSiblingOrderRefresh = false;
+                raftNode.Root.SetAsLastSibling();
+                playerNode.Root.SetAsLastSibling();
+            }
+        }
+
+        private static void ApplyNodeVisual(
+            MapItemNode node,
+            Vector2 pos,
+            float sizePx,
+            float labelOffsetY,
+            Sprite sprite,
+            Color iconColor,
+            string text,
+            Color labelColor,
+            bool interactable,
+            StoryIslandRecord story,
+            AtlasMarker marker)
+        {
+            if (float.IsNaN(node.LastPos.x) || (node.LastPos - pos).sqrMagnitude > 0.04f)
+            {
+                node.LastPos = pos;
+                node.Root.anchoredPosition = pos;
+            }
+            if (Mathf.Abs(node.LastSize - sizePx) > 0.1f)
+            {
+                node.LastSize = sizePx;
+                node.Root.sizeDelta = new Vector2(sizePx, sizePx);
+                node.Label.rectTransform.anchoredPosition = new Vector2(0f, labelOffsetY);
+            }
+            if (node.LastSprite != sprite)
+            {
+                node.LastSprite = sprite;
+                node.Icon.sprite = sprite;
+            }
+            if (node.Icon.color != iconColor)
+                node.Icon.color = iconColor;
+            if (!string.Equals(node.LastText, text, StringComparison.Ordinal))
+            {
+                node.LastText = text;
+                node.Label.text = text;
+            }
+            if (node.LastLabelColor != labelColor)
+            {
+                node.LastLabelColor = labelColor;
+                node.Label.color = labelColor;
+            }
+            if (node.LastInteractable != interactable)
+            {
+                node.LastInteractable = interactable;
+                node.ClickBtn.interactable = interactable;
+            }
+            node.BoundStory = story;
+            node.BoundMarker = marker;
+        }
+
+        private void OnNodeClicked(MapItemNode node)
+        {
+            if (node.BoundStory != null)
+                ShowStoryInfo(node.BoundStory);
+            else if (node.BoundMarker != null)
+                OpenMarkerEditor(node.BoundMarker, node.BoundMarker.GetAbsPos());
         }
 
         private void ShowStoryInfo(StoryIslandRecord rec)
@@ -946,7 +1075,9 @@ namespace RaftAtlas.Ui
                 var btn = rt.gameObject.AddComponent<Button>();
                 btn.targetGraphic = img;
                 var txt = UiHelpers.AddText("Label", rt, "", 12, TextAnchor.MiddleCenter, WarmCreamText, new Vector2(0f, -24f), new Vector2(150f, 18f));
-                nodePool.Add(new MapItemNode { Root = rt, Icon = img, Label = txt, ClickBtn = btn, Active = true });
+                var createdNode = new MapItemNode { Root = rt, Icon = img, Label = txt, ClickBtn = btn, Active = true, LastLabelColor = WarmCreamText, LastInteractable = true };
+                btn.onClick.AddListener(() => OnNodeClicked(createdNode));
+                nodePool.Add(createdNode);
             }
             var node = nodePool[idx++];
             if (!node.Active)

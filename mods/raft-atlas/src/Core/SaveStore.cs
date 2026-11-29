@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using UnityEngine;
 
 namespace RaftAtlas.Core
@@ -66,6 +68,8 @@ namespace RaftAtlas.Core
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 
         private readonly string worldsDir;
+        private readonly object ioLock = new object();
+        private volatile bool asyncSaveInFlight;
         private string currentWorldId;
         private bool dirty;
         private float nextAutoSaveTime;
@@ -193,6 +197,11 @@ namespace RaftAtlas.Core
             return ExploredCells.Contains(PackCell(WorldToCell(absX), WorldToCell(absZ)));
         }
 
+        internal bool IsExploredCell(int cx, int cz)
+        {
+            return ExploredCells.Contains(PackCell(cx, cz));
+        }
+
         internal void UpsertStoryIsland(ChunkPointType type, Vector3 absPos, bool unlocked)
         {
             if (!StoryLandmarks.IsStory(type)) return;
@@ -271,8 +280,67 @@ namespace RaftAtlas.Core
         {
             if (!dirty || string.IsNullOrEmpty(currentWorldId)) return;
             if (Time.unscaledTime < nextAutoSaveTime) return;
-            nextAutoSaveTime = Time.unscaledTime + 15f;
-            FlushIfDirty();
+            nextAutoSaveTime = Time.unscaledTime + 30f;
+            FlushAsync();
+        }
+
+        internal void FlushAsync()
+        {
+            if (!dirty || asyncSaveInFlight || string.IsNullOrEmpty(currentWorldId)) return;
+            dirty = false;
+            asyncSaveInFlight = true;
+
+            string worldId = currentWorldId;
+            long[] cellsCopy = new long[ExploredCells.Count];
+            ExploredCells.CopyTo(cellsCopy);
+
+            var storiesCopy = new StoryIslandRecord[StoryIslands.Count];
+            int si = 0;
+            foreach (var rec in StoryIslands.Values)
+            {
+                storiesCopy[si++] = new StoryIslandRecord
+                {
+                    ChunkType = rec.ChunkType,
+                    X = rec.X,
+                    Z = rec.Z,
+                    Unlocked = rec.Unlocked,
+                };
+            }
+
+            var markersCopy = new AtlasMarker[Markers.Count];
+            for (int i = 0; i < Markers.Count; i++)
+            {
+                var m = Markers[i];
+                markersCopy[i] = new AtlasMarker
+                {
+                    Id = m.Id,
+                    Name = m.Name,
+                    Icon = m.Icon,
+                    X = m.X,
+                    Y = m.Y,
+                    Z = m.Z,
+                    Shared = m.Shared,
+                    Tracked = m.Tracked,
+                    Author = m.Author,
+                    UpdatedAtUtc = m.UpdatedAtUtc,
+                };
+            }
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    WriteSnapshotToDisk(worldId, cellsCopy, storiesCopy, markersCopy);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"[RaftAtlas] Failed to save world data asynchronously: {e}");
+                }
+                finally
+                {
+                    asyncSaveInFlight = false;
+                }
+            });
         }
 
         internal void FlushIfDirty()
@@ -281,21 +349,100 @@ namespace RaftAtlas.Core
             dirty = false;
             try
             {
-                Directory.CreateDirectory(worldsDir);
-                var data = new WorldSaveData();
-                foreach (var cell in ExploredCells) data.ExploredCells.Add(cell);
-                foreach (var rec in StoryIslands.Values) data.StoryIslands.Add(rec);
-                data.Markers.AddRange(Markers);
+                long[] cellsCopy = new long[ExploredCells.Count];
+                ExploredCells.CopyTo(cellsCopy);
 
-                string path = WorldFilePath(currentWorldId);
-                string tmp = path + ".tmp";
-                File.WriteAllText(tmp, JsonUtility.ToJson(data), Utf8NoBom);
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(tmp, path);
+                var storiesCopy = new StoryIslandRecord[StoryIslands.Count];
+                int si = 0;
+                foreach (var rec in StoryIslands.Values)
+                    storiesCopy[si++] = rec;
+
+                var markersCopy = Markers.ToArray();
+                WriteSnapshotToDisk(currentWorldId, cellsCopy, storiesCopy, markersCopy);
             }
             catch (Exception e)
             {
                 Debug.LogError($"[RaftAtlas] Failed to save world data: {e}");
+            }
+        }
+
+        private void WriteSnapshotToDisk(string worldId, long[] cells, StoryIslandRecord[] stories, AtlasMarker[] markers)
+        {
+            string json = BuildSaveJson(cells, stories, markers);
+            string path = WorldFilePath(worldId);
+            string tmp = path + ".tmp";
+            lock (ioLock)
+            {
+                Directory.CreateDirectory(worldsDir);
+                File.WriteAllText(tmp, json, Utf8NoBom);
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(tmp, path);
+            }
+        }
+
+        private static string BuildSaveJson(long[] cells, StoryIslandRecord[] stories, AtlasMarker[] markers)
+        {
+            var sb = new StringBuilder(1024 + cells.Length * 14 + markers.Length * 128);
+            sb.Append("{\"SchemaVersion\":1,\"ExploredCells\":[");
+            for (int i = 0; i < cells.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(cells[i].ToString(CultureInfo.InvariantCulture));
+            }
+            sb.Append("],\"StoryIslands\":[");
+            for (int i = 0; i < stories.Length; i++)
+            {
+                var r = stories[i];
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"ChunkType\":").Append(r.ChunkType.ToString(CultureInfo.InvariantCulture));
+                sb.Append(",\"X\":").Append(r.X.ToString("R", CultureInfo.InvariantCulture));
+                sb.Append(",\"Z\":").Append(r.Z.ToString("R", CultureInfo.InvariantCulture));
+                sb.Append(",\"Unlocked\":").Append(r.Unlocked ? "true}" : "false}");
+            }
+            sb.Append("],\"Markers\":[");
+            for (int i = 0; i < markers.Length; i++)
+            {
+                var m = markers[i];
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"Id\":\"");
+                AppendEscapedJson(sb, m.Id);
+                sb.Append("\",\"Name\":\"");
+                AppendEscapedJson(sb, m.Name);
+                sb.Append("\",\"Icon\":").Append(((int)m.Icon).ToString(CultureInfo.InvariantCulture));
+                sb.Append(",\"X\":").Append(m.X.ToString("R", CultureInfo.InvariantCulture));
+                sb.Append(",\"Y\":").Append(m.Y.ToString("R", CultureInfo.InvariantCulture));
+                sb.Append(",\"Z\":").Append(m.Z.ToString("R", CultureInfo.InvariantCulture));
+                sb.Append(",\"Shared\":").Append(m.Shared ? "true" : "false");
+                sb.Append(",\"Tracked\":").Append(m.Tracked ? "true" : "false");
+                sb.Append(",\"Author\":\"");
+                AppendEscapedJson(sb, m.Author);
+                sb.Append("\",\"UpdatedAtUtc\":").Append(m.UpdatedAtUtc.ToString(CultureInfo.InvariantCulture));
+                sb.Append('}');
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        private static void AppendEscapedJson(StringBuilder sb, string s)
+        {
+            if (string.IsNullOrEmpty(s)) return;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                switch (c)
+                {
+                    case '\\': sb.Append("\\\\"); break;
+                    case '"': sb.Append("\\\""); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        if (c < ' ')
+                            sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                        else
+                            sb.Append(c);
+                        break;
+                }
             }
         }
 
