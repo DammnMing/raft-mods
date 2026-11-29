@@ -66,7 +66,7 @@ Raft 为 Unity 单线程主循环游戏，所有功能（尤其是 `Update()`、
 1. **Release 编译验证（要求 0 错误、0 警告）**：
    具体命令见 [docs/MODS.md](docs/MODS.md)。每次代码改动后必须执行对应模组的 Release 编译，并生成最新的 `releases/<ModName>-<Version>.rmod`。
 2. **本地游戏目录固定文件名部署**：
-   仓库 `releases/` 与 GitHub Releases 保留带版本号的 `<ModName>-<Version>.rmod`，但部署覆盖至本机游戏 `Raft/mods/` 目录时，必须固定使用不带版本号的文件名（`RaftAtlas.rmod`、`RaftQoLPlus.rmod`、`RaftTelemetry.rmod`），避免 RML 按文件名记录的开机自启清单因版本号变化而失效。
+   仓库 `releases/` 与 GitHub Releases 保留带版本号的 `<ModName>-<Version>.rmod`，但部署覆盖至本机游戏 `Raft/mods/` 目录时，必须固定使用不带版本号的文件名（`RaftAtlas.rmod`、`RaftQoLPlus.rmod`、`RaftTelemetry.rmod`、`RaftUpdater.rmod`），避免 RML 按文件名记录的开机自启清单因版本号变化而失效。
 3. **Git 提交规范**：
    - 使用 **Conventional Commits** 简体中文格式：`feat(scope): ...` / `fix(scope): ...` / `perf(scope): ...` / `docs(scope): ...` / `chore(scope): ...`，首行不超过 50 字。
    - 仅基于 `git diff --cached` 暂存改动生成提交说明。

@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>RaftUpdater</AssemblyName>
+    <RootNamespace>RaftUpdater</RootNamespace>
+    <Nullable>disable</Nullable>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DebugType>none</DebugType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RaftGame Condition="'$(RaftGame)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Raft</RaftGame>
+    <RaftManaged>$(RaftGame)/Raft_Data/Managed</RaftManaged>
+    <RmlBinaries Condition="'$(RmlBinaries)' == ''">$(APPDATA)/RaftModLoader/binaries</RmlBinaries>
+    <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))</RepoRoot>
+    <ModVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RepoRoot)/src/ModMeta.cs')), 'Version = "([^"]+)"').Groups[1].Value)</ModVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ShipSource Include="src/**/*.cs" Dest="src/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="@(ShipSource)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="$(RmlBinaries)/HMLCoreLibrary.dll" Private="false" />
+    <Reference Include="$(RmlBinaries)/coremod.dll" Private="false" />
+    <Reference Include="$(RaftManaged)/Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(RaftManaged)/UnityEngine.dll" Private="false" />
+    <Reference Include="$(RaftManaged)/UnityEngine.*Module.dll" Private="false" />
+    <Reference Include="$(RaftManaged)/UnityEngine.UI.dll" Private="false" />
+  </ItemGroup>
+
+  <Target Name="PackRmod" AfterTargets="Build">
+    <PropertyGroup>
+      <ModInfoText>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)modinfo.json'))</ModInfoText>
+      <ModInfoVersion>$([System.Text.RegularExpressions.Regex]::Match($(ModInfoText), '"version": "([^"]+)"').Groups[1].Value)</ModInfoVersion>
+      <RmodStage>$(IntermediateOutputPath)rmod/</RmodStage>
+      <RmodPath>$(RepoRoot)/releases/RaftUpdater-$(ModVersion).rmod</RmodPath>
+    </PropertyGroup>
+    <Error Condition="'$(ModInfoVersion)' != '$(ModVersion)'" Text="modinfo.json version $(ModInfoVersion) differs from ModMeta.Version $(ModVersion)." />
+    <RemoveDir Directories="$(RmodStage)" />
+    <Copy SourceFiles="modinfo.json" DestinationFolder="$(RmodStage)" />
+    <Copy SourceFiles="@(ShipSource)" DestinationFiles="@(ShipSource->'$(RmodStage)%(Dest)')" />
+    <MakeDir Directories="$(RepoRoot)/releases" />
+    <ZipDirectory SourceDirectory="$(RmodStage)" DestinationFile="$(RmodPath)" Overwrite="true" />
+    <Message Importance="high" Text="RaftUpdater (RML) -> $(RmodPath)" />
+  </Target>
+</Project>

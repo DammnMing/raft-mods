@@ -13,6 +13,7 @@
 | **Raft Atlas（航海图志）** | `0.1.4` | 原创自研<br>`CC BY-NC-SA 4.0` | 按 `M` 打开全手绘羊皮纸风格 2D 探索迷雾海图（`Space` 回中、`Tab`/`Esc` 关闭、自动补偿世界平移不漂移），配备顶部纤细卷轴方位条与 3D 悬浮标点、动态普通岛、8 座专属手绘主线剧情岛（防剧透剪影 + 简介卡）以及联机标记自动同步。 | [查看详情](mods/raft-atlas/README.md) |
 | **Raft QoL Plus（更好的体验）** | `0.1.7` | 二次开发<br>`GNU GPL v3.0` | 基于 `red-socket/raft-qol` 二开：附近箱子制作/建造/快速堆叠、一键整理、长按自动填充、快捷船舵帆锚引擎控制，并新增完整简体中文汉化、装备/工具分档耐久、饥饿口渴减速与状态条变色、客机附近箱子解锁与房主配置自动同步。 | [查看详情](mods/raft-qol/README.md) |
 | **Raft Telemetry（木筏性能监测）** | `0.1.1` | 原创自研（开发工具）<br>`CC BY-NC-SA 4.0` | 轻量级无 UI 性能与运行态监控：每秒记录 FPS、1% Low、帧耗时、GC 与联机/木筏状态，捕获 RML 模组状态与日志并异步轮转落盘，提供 `127.0.0.1:17890` 只读 HTTP API 与实时网页看板。 | [查看详情](mods/raft-telemetry/README.md) |
+| **Raft Updater（模组自动更新）** | `0.1.0` | 原创自研（工具模组）<br>`CC BY-NC-SA 4.0` | 对接 GitHub Releases 的仓库模组商店与自动更新器：启动自动检查并原地更新已装模组（不掉 RML 自启），按 `F8` 打开商店浏览仓库全部模组并选择性安装，支持镜像加速前缀与 `ghupdate` 命令。 | [查看详情](mods/raft-updater/README.md) |
 
 ### 规划中项目
 - **Raft Optimizer（木筏性能优化）**：面向后期千块级木筏与大型岛屿卡顿的客户端渲染减负与逻辑节流模组，规划文档见 [docs/RAFT_OPTIMIZER_PLAN.md](docs/RAFT_OPTIMIZER_PLAN.md)。
@@ -41,7 +42,8 @@ raft-mods/
 └── mods/
     ├── raft-atlas/           # Raft Atlas（航海图志）
     ├── raft-qol/             # Raft QoL Plus（更好的体验）
-    └── raft-telemetry/       # Raft Telemetry（木筏性能监测）
+    ├── raft-telemetry/       # Raft Telemetry（木筏性能监测）
+    └── raft-updater/         # Raft Updater（模组自动更新）
 ```
 
 ---
@@ -59,6 +61,9 @@ dotnet build "mods/raft-qol/rml/RaftQoL.Rml.csproj" -c Release -p:RaftGame="C:\P
 
 # 编译 Raft Telemetry
 dotnet build "mods/raft-telemetry/RaftTelemetry.csproj" -c Release -p:RaftGame="C:\Program Files (x86)\Steam\steamapps\common\Raft" -p:RmlBinaries="$env:APPDATA\RaftModLoader\binaries"
+
+# 编译 Raft Updater
+dotnet build "mods/raft-updater/RaftUpdater.csproj" -c Release -p:RaftGame="C:\Program Files (x86)\Steam\steamapps\common\Raft" -p:RmlBinaries="$env:APPDATA\RaftModLoader\binaries"
 ```
 
 编译成功后会在对应模组下的 `releases/` 目录生成 `.rmod` 包。
