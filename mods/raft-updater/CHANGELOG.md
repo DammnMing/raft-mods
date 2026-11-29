@@ -1,5 +1,9 @@
 # 更新日志（CHANGELOG）
 
+## 0.1.3 - 2026-11-29
+
+- 优化：引入 Harmony 输入拦截补丁（`MouseLook.Update`、`Hotbar.HandleHotbarSelection`、`UseItemController.Update`、`PlayerItemManager.CanSwitch`、`CanvasHelper.OpenMenu`），按 `F8` 打开商店面板时立即固定游戏视角、解锁并保持鼠标可用，同时禁用人物移动与热键切栏
+
 ## 0.1.2 - 2026-11-29
 
 - 修复：解决 `UpdaterPanelUi.Initialize()` 初始隐藏被早退拦截导致首次启动游戏时商店面板自动弹出且无法交互的 Bug

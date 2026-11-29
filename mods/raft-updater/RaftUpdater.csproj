@@ -26,6 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Reference Include="$(RmlBinaries)/0Harmony.dll" Private="false" />
     <Reference Include="$(RmlBinaries)/HMLCoreLibrary.dll" Private="false" />
     <Reference Include="$(RmlBinaries)/coremod.dll" Private="false" />
     <Reference Include="$(RaftManaged)/Assembly-CSharp.dll" Private="false" />

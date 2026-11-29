@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
@@ -24,9 +25,17 @@ namespace RaftUpdater
         private bool isVisible;
         private bool prevCursorVisible;
         private CursorLockMode prevCursorLock;
+        private bool prevMovementFree = true;
+        private static float suppressMenuUntil;
+        internal static bool InputLocked { get; private set; }
         private readonly List<GameObject> rowObjects = new List<GameObject>();
         private readonly List<ClickTarget> staticButtons = new List<ClickTarget>();
         private readonly List<ClickTarget> rowButtons = new List<ClickTarget>();
+
+        internal static bool ShouldSuppressGameMenu()
+        {
+            return InputLocked || Time.unscaledTime < suppressMenuUntil;
+        }
 
         private sealed class ClickTarget
         {
@@ -119,10 +128,11 @@ namespace RaftUpdater
 
             if (visible)
             {
+                InputLocked = true;
                 prevCursorVisible = Cursor.visible;
                 prevCursorLock = Cursor.lockState;
-                Cursor.visible = true;
-                Cursor.lockState = CursorLockMode.None;
+                ApplyPlayerLockState(true);
+                SetCursorSafe(true, CursorLockMode.None);
 
                 if (runner.Catalog.Count == 0 && !runner.IsBusy)
                     runner.TriggerRefresh(false);
@@ -131,8 +141,53 @@ namespace RaftUpdater
             }
             else
             {
-                Cursor.visible = prevCursorVisible;
-                Cursor.lockState = prevCursorLock;
+                InputLocked = false;
+                suppressMenuUntil = Time.unscaledTime + 0.15f;
+                ApplyPlayerLockState(false);
+                SetCursorSafe(prevCursorVisible, prevCursorLock);
+            }
+        }
+
+        private static readonly FieldInfo MovementFreeField = typeof(PersonController).GetField("movementFree", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        private void ApplyPlayerLockState(bool locking)
+        {
+            try
+            {
+                if (MovementFreeField == null)
+                    return;
+
+                PersonController pc = Object.FindObjectOfType<PersonController>();
+                if (pc == null)
+                    return;
+
+                if (locking)
+                {
+                    object val = MovementFreeField.GetValue(pc);
+                    prevMovementFree = val is bool ? (bool)val : true;
+                    MovementFreeField.SetValue(pc, false);
+                }
+                else
+                {
+                    MovementFreeField.SetValue(pc, prevMovementFree);
+                }
+            }
+            catch
+            {
+                // Ignore if PersonController is unavailable (e.g. main menu).
+            }
+        }
+
+        private static void SetCursorSafe(bool visible, CursorLockMode lockMode)
+        {
+            try
+            {
+                Helper.SetCursorVisibleAndLockState(visible, lockMode);
+            }
+            catch
+            {
+                Cursor.visible = visible;
+                Cursor.lockState = lockMode;
             }
         }
 
@@ -177,9 +232,14 @@ namespace RaftUpdater
 
             if (isVisible)
             {
-                Cursor.visible = prevCursorVisible;
-                Cursor.lockState = prevCursorLock;
+                InputLocked = false;
+                ApplyPlayerLockState(false);
+                SetCursorSafe(prevCursorVisible, prevCursorLock);
                 isVisible = false;
+            }
+            else
+            {
+                InputLocked = false;
             }
 
             ClearRows();

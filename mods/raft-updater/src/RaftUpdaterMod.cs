@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using HarmonyLib;
 using HMLLibrary;
 using RaftModLoader;
 using RaftUpdater;
@@ -10,8 +11,10 @@ using Object = UnityEngine.Object;
 // RaftModLoader entry point for Raft Updater.
 public class RaftUpdaterMod : Mod
 {
+    private const string HarmonyId = "com.dammnming.raftupdater";
     private static RaftUpdaterMod instance;
 
+    private Harmony harmony;
     private GameObject hostObject;
     private UpdaterRunner runner;
     private UpdaterPanelUi panelUi;
@@ -27,6 +30,9 @@ public class RaftUpdaterMod : Mod
                 Directory.CreateDirectory(dataDir);
 
             config = UpdaterConfig.LoadOrCreate(Path.Combine(dataDir, "config.ini"));
+
+            harmony = new Harmony(HarmonyId);
+            UpdaterInputPatches.Patch(harmony);
 
             hostObject = new GameObject("RaftUpdater_Runtime");
             hostObject.hideFlags = HideFlags.HideAndDontSave;
@@ -53,6 +59,11 @@ public class RaftUpdaterMod : Mod
     {
         try
         {
+            if (harmony != null)
+            {
+                harmony.UnpatchAll(HarmonyId);
+                harmony = null;
+            }
             if (panelUi != null)
             {
                 panelUi.Destroy();

@@ -97,6 +97,12 @@ namespace RaftUpdater
                 return;
             }
 
+            if (!Cursor.visible || Cursor.lockState != CursorLockMode.None)
+            {
+                Cursor.visible = true;
+                Cursor.lockState = CursorLockMode.None;
+            }
+
             if (Input.GetMouseButtonDown(0))
                 panelUi.HandleMouseClick(Input.mousePosition);
 
