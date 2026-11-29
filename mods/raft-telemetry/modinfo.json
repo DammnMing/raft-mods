@@ -7,5 +7,6 @@
   "slug": "raft-telemetry",
   "updateUrl": "",
   "requiredByAllPlayers": false,
-  "isModPermanent": false
+  "isModPermanent": false,
+  "icon": "icon.png"
 }

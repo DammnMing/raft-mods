@@ -43,6 +43,7 @@
     <Error Condition="'$(ModInfoVersion)' != '$(ModVersion)'" Text="modinfo.json version $(ModInfoVersion) differs from ModMeta.Version $(ModVersion)." />
     <RemoveDir Directories="$(RmodStage)" />
     <Copy SourceFiles="modinfo.json" DestinationFolder="$(RmodStage)" />
+    <Copy SourceFiles="art/icon.png" DestinationFiles="$(RmodStage)icon.png" Condition="Exists('art/icon.png')" />
     <Copy SourceFiles="@(ShipSource)" DestinationFiles="@(ShipSource->'$(RmodStage)%(Dest)')" />
     <MakeDir Directories="$(RepoRoot)/releases" />
     <ZipDirectory SourceDirectory="$(RmodStage)" DestinationFile="$(RmodPath)" Overwrite="true" />
