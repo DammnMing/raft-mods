@@ -6,24 +6,27 @@ using UnityEngine.UI;
 
 namespace RaftAtlas.Ui
 {
-    // Top PUBG/Palworld-style rolling compass bar + 3D world-space waypoint & teammate badges.
+    // Minimalist top rolling compass strip (cardinals + ticks only) & front-FOV 3D world badges on separate bottom-sorted canvases.
     internal sealed class CompassBarHud
     {
-        private const float BarWidth = 580f;
-        private const float BarHeight = 82f;
-        private const float StripSpanWidth = 450f;
-        private const float FovDegrees = 144f; // Visible horizontal span on the bar
+        private const float BarWidth = 360f;
+        private const float BarHeight = 52f;
+        private const float StripSpanWidth = 280f;
+        private const float FovDegrees = 112f; // 11.25 deg/tick -> ~5 ticks on each side of heading
+        private const int TotalTicks = 32;
+        private const float DegPerTick = 360f / TotalTicks;
 
-        private sealed class CompassBlip
+        private sealed class CompassTickNode
         {
             internal RectTransform Root;
-            internal Image Icon;
+            internal Image Line;
             internal Text Label;
+            internal float Angle;
+            internal float LineBaseAlpha;
+            internal float TextBaseAlpha;
             internal float LastX = float.NaN;
             internal float LastAlpha = float.NaN;
-            internal Color LastTint;
-            internal int LastDist = int.MinValue;
-            internal string LastBaseLabel;
+            internal bool Active;
         }
 
         private sealed class WorldBadge
@@ -43,18 +46,15 @@ namespace RaftAtlas.Ui
         private readonly IMapDataSource data;
 
         private Camera cachedMainCam;
-        private GameObject canvasGo;
+        private GameObject compassCanvasGo;
+        private GameObject badgeCanvasGo;
         private RectTransform barRoot;
-        private RectTransform stripRect;
-        private readonly List<RectTransform> cardinalTicks = new List<RectTransform>();
-        private readonly List<Text> cardinalTexts = new List<Text>();
-        private readonly List<Color> cardinalBaseColors = new List<Color>();
-        private readonly List<float> cardinalAngles = new List<float>();
-        private readonly List<float> cardinalLastX = new List<float>();
-        private readonly List<float> cardinalLastAlpha = new List<float>();
+        private Texture2D bgTexture;
+        private Sprite bgSprite;
 
-        private readonly List<CompassBlip> blipPool = new List<CompassBlip>();
+        private readonly List<CompassTickNode> ticks = new List<CompassTickNode>(TotalTicks);
         private readonly List<WorldBadge> badgePool = new List<WorldBadge>();
+        private float lastStripYaw = float.NaN;
         private bool built;
 
         internal CompassBarHud(WorldCoords coords, IMapDataSource data)
@@ -67,13 +67,15 @@ namespace RaftAtlas.Ui
         {
             if (!data.InWorld)
             {
-                if (canvasGo != null && canvasGo.activeSelf) canvasGo.SetActive(false);
+                if (compassCanvasGo != null && compassCanvasGo.activeSelf) compassCanvasGo.SetActive(false);
+                if (badgeCanvasGo != null && badgeCanvasGo.activeSelf) badgeCanvasGo.SetActive(false);
                 return;
             }
 
             if (!built) BuildUi();
-            if (canvasGo == null) return;
-            if (!canvasGo.activeSelf) canvasGo.SetActive(true);
+            if (compassCanvasGo == null || badgeCanvasGo == null) return;
+            if (!compassCanvasGo.activeSelf) compassCanvasGo.SetActive(true);
+            if (!badgeCanvasGo.activeSelf) badgeCanvasGo.SetActive(true);
 
             UpdateCompassStrip();
             Update3DBadges(mapOpen);
@@ -81,205 +83,199 @@ namespace RaftAtlas.Ui
 
         internal void Dispose()
         {
-            if (canvasGo != null) Object.Destroy(canvasGo);
-            canvasGo = null;
+            if (compassCanvasGo != null) Object.Destroy(compassCanvasGo);
+            if (badgeCanvasGo != null) Object.Destroy(badgeCanvasGo);
+            if (bgSprite != null) Object.Destroy(bgSprite);
+            if (bgTexture != null) Object.Destroy(bgTexture);
+            compassCanvasGo = null;
+            badgeCanvasGo = null;
+            bgSprite = null;
+            bgTexture = null;
             cachedMainCam = null;
             barRoot = null;
-            stripRect = null;
-            cardinalTicks.Clear();
-            cardinalTexts.Clear();
-            cardinalBaseColors.Clear();
-            cardinalAngles.Clear();
-            cardinalLastX.Clear();
-            cardinalLastAlpha.Clear();
-            blipPool.Clear();
+            ticks.Clear();
             badgePool.Clear();
+            lastStripYaw = float.NaN;
             built = false;
         }
 
         private void BuildUi()
         {
             built = true;
-            canvasGo = new GameObject("RaftAtlas_HudCanvas");
-            Object.DontDestroyOnLoad(canvasGo);
-            var canvas = canvasGo.AddComponent<Canvas>();
+
+            compassCanvasGo = CreateOverlayCanvas("RaftAtlas_CompassCanvas", -10);
+            badgeCanvasGo = CreateOverlayCanvas("RaftAtlas_BadgeCanvas", -10);
+
+            // Top parchment gradient strip (anchored flush to top, fading downward)
+            barRoot = UiHelpers.CreateRect(
+                "CompassBar",
+                compassCanvasGo.transform,
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                Vector2.zero,
+                new Vector2(BarWidth, BarHeight));
+            bgSprite = BuildParchmentFadeSprite();
+            var bgImg = UiHelpers.AddImage(barRoot.gameObject, Color.white, bgSprite);
+            bgImg.preserveAspect = false;
+
+            string[] dirs = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+            for (int i = 0; i < TotalTicks; i++)
+            {
+                float angle = i * DegPerTick;
+                bool isDir = (i % 4) == 0;
+                bool isMajor = (i % 8) == 0;
+
+                var tickRt = UiHelpers.CreateRect(
+                    "Tick_" + i,
+                    barRoot,
+                    new Vector2(0.5f, 1f),
+                    new Vector2(0.5f, 1f),
+                    new Vector2(0.5f, 1f),
+                    new Vector2(0f, -6f),
+                    new Vector2(36f, 34f));
+
+                float lineW = isMajor ? 2f : (isDir ? 1.5f : 1f);
+                float lineH = isMajor ? 7f : (isDir ? 5f : 4f);
+                float lineAlpha = isMajor ? 0.75f : (isDir ? 0.65f : 0.55f);
+
+                var lineRt = UiHelpers.CreateRect(
+                    "Line",
+                    tickRt,
+                    new Vector2(0.5f, 1f),
+                    new Vector2(0.5f, 1f),
+                    new Vector2(0.5f, 1f),
+                    Vector2.zero,
+                    new Vector2(lineW, lineH));
+                var lineImg = UiHelpers.AddImage(lineRt.gameObject, new Color(1f, 1f, 1f, lineAlpha), UiHelpers.WhiteSprite);
+
+                Text lbl = null;
+                float textAlpha = 0f;
+                if (isDir)
+                {
+                    string dirText = dirs[i / 4];
+                    int fontSize = dirText == "N" ? 15 : (isMajor ? 14 : 11);
+                    textAlpha = isMajor ? 0.75f : 0.65f;
+                    lbl = UiHelpers.AddText(
+                        "Txt",
+                        tickRt,
+                        dirText,
+                        fontSize,
+                        TextAnchor.UpperCenter,
+                        new Color(1f, 1f, 1f, textAlpha),
+                        new Vector2(0f, -8f),
+                        new Vector2(36f, 22f),
+                        outline: false);
+                    lbl.fontStyle = isMajor ? FontStyle.Bold : FontStyle.Normal;
+                    var shadow = lbl.gameObject.AddComponent<Shadow>();
+                    shadow.effectColor = new Color(0f, 0f, 0f, 0.35f);
+                    shadow.effectDistance = new Vector2(1f, -1f);
+                }
+
+                ticks.Add(new CompassTickNode
+                {
+                    Root = tickRt,
+                    Line = lineImg,
+                    Label = lbl,
+                    Angle = angle,
+                    LineBaseAlpha = lineAlpha,
+                    TextBaseAlpha = textAlpha,
+                    Active = true,
+                });
+            }
+        }
+
+        private static GameObject CreateOverlayCanvas(string name, int sortingOrder)
+        {
+            var go = new GameObject(name);
+            Object.DontDestroyOnLoad(go);
+            var canvas = go.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 25;
-            var scaler = canvasGo.AddComponent<CanvasScaler>();
+            canvas.sortingOrder = sortingOrder;
+            var scaler = go.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
             scaler.matchWidthOrHeight = 0.5f;
+            return go;
+        }
 
-            // Top bar container (hand-drawn parchment ribbon with soft translucency)
-            barRoot = UiHelpers.CreateRect(
-                "CompassBar",
-                canvasGo.transform,
-                new Vector2(0.5f, 1f),
-                new Vector2(0.5f, 1f),
-                new Vector2(0.5f, 1f),
-                new Vector2(0f, -6f),
-                new Vector2(BarWidth, BarHeight));
-            var ribbonImg = UiHelpers.AddImage(barRoot.gameObject, new Color(1f, 1f, 1f, 0.78f), EmbeddedTextures.GetSprite("compass_ribbon"));
-            ribbonImg.preserveAspect = false;
+        private Sprite BuildParchmentFadeSprite()
+        {
+            const int w = 256;
+            const int h = 64;
+            bgTexture = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            bgTexture.filterMode = FilterMode.Bilinear;
+            bgTexture.wrapMode = TextureWrapMode.Clamp;
 
-            // Clipped strip inside the parchment scroll body
-            var maskRt = UiHelpers.CreateRect(
-                "StripMask",
-                barRoot,
-                Vector2.zero,
-                Vector2.one,
-                new Vector2(0.5f, 0.5f),
-                new Vector2(0f, -1f),
-                new Vector2(-128f, -20f));
-            maskRt.gameObject.AddComponent<RectMask2D>();
-            stripRect = maskRt;
-
-            string[] dirs = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
-            Color inkDark = new Color(0.28f, 0.18f, 0.11f, 0.90f);
-            Color inkMuted = new Color(0.42f, 0.31f, 0.21f, 0.78f);
-            Color inkNorth = new Color(0.68f, 0.19f, 0.14f, 0.92f);
-            for (int i = 0; i < dirs.Length; i++)
+            var pixels = new Color32[w * h];
+            for (int y = 0; y < h; y++)
             {
-                float angle = i * 45f;
-                bool major = (i % 2 == 0);
-                var tickRt = UiHelpers.CreateRect(
-                    "Dir_" + dirs[i],
-                    stripRect,
-                    new Vector2(0.5f, 0.5f),
-                    new Vector2(0.5f, 0.5f),
-                    new Vector2(0.5f, 0.5f),
-                    Vector2.zero,
-                    new Vector2(36f, 26f));
-                Color baseCol = dirs[i] == "N" ? inkNorth : (major ? inkDark : inkMuted);
-                var txt = UiHelpers.AddText(
-                    "Txt",
-                    tickRt,
-                    dirs[i],
-                    major ? 15 : 11,
-                    TextAnchor.MiddleCenter,
-                    baseCol,
-                    new Vector2(0f, -3f),
-                    new Vector2(36f, 22f),
-                    outline: false);
-                txt.fontStyle = major ? FontStyle.Bold : FontStyle.Normal;
-                cardinalTicks.Add(tickRt);
-                cardinalTexts.Add(txt);
-                cardinalBaseColors.Add(baseCol);
-                cardinalAngles.Add(angle);
-                cardinalLastX.Add(float.NaN);
-                cardinalLastAlpha.Add(float.NaN);
+                float v = (y + 0.5f) / h; // 0 = bottom, 1 = top
+                float vAlpha = Mathf.Pow(v, 1.55f) * 0.48f;
+                int row = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    float u = (x + 0.5f) / w;
+                    float edge = Mathf.Min(u, 1f - u) / 0.16f;
+                    float hAlpha = edge >= 1f ? 1f : (edge * edge * (3f - 2f * edge));
+
+                    // Subtle deterministic paper grain
+                    int n = (x * 73856093) ^ (y * 19349663);
+                    float grain = (((n & 255) / 255f) - 0.5f) * 0.06f;
+
+                    byte r = (byte)Mathf.Clamp(Mathf.RoundToInt((0.96f + grain) * 255f), 0, 255);
+                    byte g = (byte)Mathf.Clamp(Mathf.RoundToInt((0.90f + grain) * 255f), 0, 255);
+                    byte b = (byte)Mathf.Clamp(Mathf.RoundToInt((0.74f + grain) * 255f), 0, 255);
+                    byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(vAlpha * hAlpha * 255f), 0, 255);
+                    pixels[row + x] = new Color32(r, g, b, a);
+                }
             }
+
+            bgTexture.SetPixels32(pixels);
+            bgTexture.Apply(false, true);
+            return Sprite.Create(bgTexture, new Rect(0f, 0f, w, h), new Vector2(0.5f, 0.5f), 100f);
         }
 
         private void UpdateCompassStrip()
         {
             float yaw = data.PlayerYawDeg;
+            if (!float.IsNaN(lastStripYaw) && Mathf.Abs(Mathf.DeltaAngle(lastStripYaw, yaw)) < 0.08f)
+                return;
+            lastStripYaw = yaw;
+
+            float halfFov = FovDegrees * 0.5f;
             float pxPerDeg = StripSpanWidth / FovDegrees;
 
-            for (int i = 0; i < cardinalTicks.Count; i++)
+            for (int i = 0; i < ticks.Count; i++)
             {
-                float diff = Mathf.DeltaAngle(yaw, cardinalAngles[i]);
-                var rt = cardinalTicks[i];
-                bool vis = Mathf.Abs(diff) <= FovDegrees * 0.52f;
-                if (rt.gameObject.activeSelf != vis) rt.gameObject.SetActive(vis);
-                if (vis)
+                var tick = ticks[i];
+                float diff = Mathf.DeltaAngle(yaw, tick.Angle);
+                bool vis = Mathf.Abs(diff) <= halfFov;
+                if (tick.Active != vis)
                 {
-                    float x = diff * pxPerDeg;
-                    if (float.IsNaN(cardinalLastX[i]) || Mathf.Abs(cardinalLastX[i] - x) > 0.25f)
-                    {
-                        cardinalLastX[i] = x;
-                        var pos = rt.anchoredPosition;
-                        pos.x = x;
-                        rt.anchoredPosition = pos;
-                    }
-
-                    float norm = Mathf.Abs(diff) / (FovDegrees * 0.52f);
-                    float edgeAlpha = Mathf.Clamp01(1f - norm * norm);
-                    if (float.IsNaN(cardinalLastAlpha[i]) || Mathf.Abs(cardinalLastAlpha[i] - edgeAlpha) > 0.008f)
-                    {
-                        cardinalLastAlpha[i] = edgeAlpha;
-                        Color c = cardinalBaseColors[i];
-                        c.a *= edgeAlpha;
-                        cardinalTexts[i].color = c;
-                    }
+                    tick.Active = vis;
+                    tick.Root.gameObject.SetActive(vis);
                 }
-            }
+                if (!vis) continue;
 
-            int blipIdx = 0;
-
-            if (data.HasRaft)
-            {
-                float dist = HorizontalDist(data.RaftAbsPos, data.PlayerAbsPos);
-                if (dist > 35f)
+                float x = diff * pxPerDeg;
+                if (float.IsNaN(tick.LastX) || Mathf.Abs(tick.LastX - x) > 0.25f)
                 {
-                    PlaceBlip(ref blipIdx, "raft", data.RaftAbsPos, Color.white, null, Mathf.RoundToInt(dist), yaw, pxPerDeg);
+                    tick.LastX = x;
+                    var pos = tick.Root.anchoredPosition;
+                    pos.x = x;
+                    tick.Root.anchoredPosition = pos;
                 }
-            }
 
-            var mates = data.Teammates;
-            for (int i = 0; i < mates.Count; i++)
-            {
-                PlaceBlip(ref blipIdx, "player", mates[i].AbsPos, new Color(0.45f, 0.92f, 1f, 1f), mates[i].Name, int.MinValue, yaw, pxPerDeg);
-            }
-
-            var markers = data.Markers;
-            for (int i = 0; i < markers.Count; i++)
-            {
-                var m = markers[i];
-                if (!m.Tracked) continue;
-                PlaceBlip(ref blipIdx, MarkerKey(m.Icon), m.GetAbsPos(), Color.white, m.Name, int.MinValue, yaw, pxPerDeg);
-            }
-
-            for (int i = blipIdx; i < blipPool.Count; i++)
-            {
-                if (blipPool[i].Root.gameObject.activeSelf)
-                    blipPool[i].Root.gameObject.SetActive(false);
-            }
-        }
-
-        private void PlaceBlip(ref int idx, string spriteKey, Vector3 targetAbsPos, Color tint, string baseLabel, int distMeters, float yaw, float pxPerDeg)
-        {
-            Vector3 delta = targetAbsPos - data.PlayerAbsPos;
-            delta.y = 0f;
-            if (delta.sqrMagnitude < 4f) return;
-
-            float targetAngle = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
-            float diff = Mathf.DeltaAngle(yaw, targetAngle);
-            float maxAngle = FovDegrees * 0.46f;
-            float clamped = Mathf.Clamp(diff, -maxAngle, maxAngle);
-            float x = clamped * pxPerDeg;
-            float norm = Mathf.Abs(clamped) / maxAngle;
-            float edgeAlpha = Mathf.Clamp01(1.05f - norm * 0.45f);
-
-            var blip = GetBlip(idx++);
-            if (!blip.Root.gameObject.activeSelf) blip.Root.gameObject.SetActive(true);
-
-            var sp = EmbeddedTextures.GetSprite(spriteKey);
-            if (blip.Icon.sprite != sp) blip.Icon.sprite = sp;
-
-            if (float.IsNaN(blip.LastAlpha) || Mathf.Abs(blip.LastAlpha - edgeAlpha) > 0.008f || blip.LastTint != tint)
-            {
-                blip.LastAlpha = edgeAlpha;
-                blip.LastTint = tint;
-                Color iconCol = tint;
-                iconCol.a *= edgeAlpha;
-                blip.Icon.color = iconCol;
-                blip.Label.color = new Color(0.24f, 0.15f, 0.08f, 0.92f * edgeAlpha);
-            }
-
-            if (float.IsNaN(blip.LastX) || Mathf.Abs(blip.LastX - x) > 0.5f)
-            {
-                blip.LastX = x;
-                blip.Root.anchoredPosition = new Vector2(x, 6f);
-            }
-
-            if (blip.LastDist != distMeters || !string.Equals(blip.LastBaseLabel, baseLabel, System.StringComparison.Ordinal))
-            {
-                blip.LastDist = distMeters;
-                blip.LastBaseLabel = baseLabel;
-                blip.Label.text = distMeters != int.MinValue
-                    ? (string.IsNullOrEmpty(baseLabel) ? $"{distMeters}m" : $"{baseLabel} {distMeters}m")
-                    : (baseLabel ?? "");
+                float norm = Mathf.Abs(diff) / halfFov;
+                float edgeAlpha = Mathf.Clamp01(1f - norm * norm);
+                if (float.IsNaN(tick.LastAlpha) || Mathf.Abs(tick.LastAlpha - edgeAlpha) > 0.008f)
+                {
+                    tick.LastAlpha = edgeAlpha;
+                    tick.Line.color = new Color(1f, 1f, 1f, tick.LineBaseAlpha * edgeAlpha);
+                    if (tick.Label != null)
+                        tick.Label.color = new Color(1f, 1f, 1f, tick.TextBaseAlpha * edgeAlpha);
+                }
             }
         }
 
@@ -308,7 +304,7 @@ namespace RaftAtlas.Ui
                 float dist = HorizontalDist(mates[i].AbsPos, data.PlayerAbsPos);
                 if (dist < 10f) continue;
                 PlaceWorldBadge(ref idx, cam, "player", mates[i].AbsPos + Vector3.up * 2.2f,
-                    mates[i].Name, Mathf.RoundToInt(dist), new Color(0.5f, 0.94f, 1f, 1f), clampToEdge: true);
+                    mates[i].Name, Mathf.RoundToInt(dist), new Color(0.5f, 0.94f, 1f, 1f));
             }
 
             var markers = data.Markers;
@@ -319,7 +315,7 @@ namespace RaftAtlas.Ui
                 float dist = HorizontalDist(m.GetAbsPos(), data.PlayerAbsPos);
                 string title = string.IsNullOrEmpty(m.Name) ? "Marker" : m.Name;
                 PlaceWorldBadge(ref idx, cam, MarkerKey(m.Icon), m.GetAbsPos() + Vector3.up * 3f,
-                    title, Mathf.RoundToInt(dist), Color.white, clampToEdge: false);
+                    title, Mathf.RoundToInt(dist), Color.white);
             }
 
             for (int i = idx; i < badgePool.Count; i++)
@@ -332,23 +328,15 @@ namespace RaftAtlas.Ui
             }
         }
 
-        private void PlaceWorldBadge(ref int idx, Camera cam, string spriteKey, Vector3 absWorldPos, string baseName, int distMeters, Color tint, bool clampToEdge)
+        private void PlaceWorldBadge(ref int idx, Camera cam, string spriteKey, Vector3 absWorldPos, string baseName, int distMeters, Color tint)
         {
             Vector3 unityPos = coords.ToUnity(absWorldPos);
             Vector3 vp = cam.WorldToViewportPoint(unityPos);
-            bool behind = vp.z < 0f;
-            if (behind)
-            {
-                if (!clampToEdge) return;
-                vp.x = 1f - vp.x;
-                vp.y = 0.08f;
-            }
-
-            if (!clampToEdge && (vp.x < 0.02f || vp.x > 0.98f || vp.y < 0.02f || vp.y > 0.95f))
+            if (vp.z <= 0f || vp.x < 0.04f || vp.x > 0.96f || vp.y < 0.04f || vp.y > 0.94f)
                 return;
 
-            float sx = (Mathf.Clamp(vp.x, 0.04f, 0.96f) - 0.5f) * 1920f;
-            float sy = (Mathf.Clamp(vp.y, 0.06f, 0.90f) - 0.5f) * 1080f;
+            float sx = (vp.x - 0.5f) * 1920f;
+            float sy = (vp.y - 0.5f) * 1080f;
 
             var badge = GetBadge(idx++);
             if (!badge.LastActive)
@@ -380,30 +368,18 @@ namespace RaftAtlas.Ui
             }
         }
 
-        private CompassBlip GetBlip(int index)
-        {
-            while (blipPool.Count <= index)
-            {
-                var rt = UiHelpers.CreateRect("Blip_" + blipPool.Count, stripRect,
-                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(48f, 26f));
-                var iconRt = UiHelpers.CreateRect("Icon", rt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 3f), new Vector2(16f, 16f));
-                var icon = UiHelpers.AddImage(iconRt.gameObject, Color.white, null);
-                var lbl = UiHelpers.AddText("Text", rt, "", 10, TextAnchor.MiddleCenter, new Color(0.24f, 0.15f, 0.08f, 0.92f), new Vector2(0f, -9f), new Vector2(72f, 14f), outline: false);
-                blipPool.Add(new CompassBlip { Root = rt, Icon = icon, Label = lbl });
-            }
-            return blipPool[index];
-        }
-
         private WorldBadge GetBadge(int index)
         {
             while (badgePool.Count <= index)
             {
-                var rt = UiHelpers.CreateRect("Badge_" + badgePool.Count, canvasGo.transform,
+                var rt = UiHelpers.CreateRect("Badge_" + badgePool.Count, badgeCanvasGo.transform,
                     new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(140f, 44f));
-                rt.SetAsFirstSibling();
                 var iconRt = UiHelpers.CreateRect("Icon", rt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(24f, 24f));
                 var icon = UiHelpers.AddImage(iconRt.gameObject, Color.white, null);
-                var lbl = UiHelpers.AddText("Text", rt, "", 13, TextAnchor.MiddleCenter, Color.white, new Vector2(0f, -10f), new Vector2(180f, 20f));
+                var lbl = UiHelpers.AddText("Text", rt, "", 13, TextAnchor.MiddleCenter, Color.white, new Vector2(0f, -10f), new Vector2(180f, 20f), outline: false);
+                var shadow = lbl.gameObject.AddComponent<Shadow>();
+                shadow.effectColor = new Color(0f, 0f, 0f, 0.75f);
+                shadow.effectDistance = new Vector2(1f, -1f);
                 badgePool.Add(new WorldBadge { Root = rt, Icon = icon, Label = lbl });
             }
             return badgePool[index];

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5, 2026-11-29
+
+### Changed
+- Redesigned the top compass HUD into a compact, unobtrusive pale-yellow parchment strip (`360x52`, vertical & horizontal gradient fade) showing only the current heading and ~5 ticks on each side in 75% translucent white.
+- Lowered both HUD canvases to `sortingOrder = -10` so they stay beneath vanilla HUD elements (including the diving oxygen bar).
+- Restricted 3D world badges (teammates and tracked waypoints) to front-facing FOV only instead of clamping off-screen edges.
+
+### Performance
+- Split top compass strip and 3D world badges into separate canvases, removed `RectMask2D`, added yaw dirty-checking, replaced heavy `Outline` with `Shadow`, and relaxed island chunk scanning to every 1.5 seconds.
+
 ## 0.1.4, 2026-11-29
 
 ### Performance

@@ -49,6 +49,7 @@ namespace RaftAtlas.Core
 
         private Camera cachedMainCam;
         private float nextSampleTime;
+        private float nextIslandScanTime;
         private Vector3 lastSampleAbsPos = new Vector3(float.NaN, 0f, 0f);
 
         internal WorldTracker(WorldCoords coords, SaveStore store)
@@ -84,9 +85,11 @@ namespace RaftAtlas.Core
             store.LoadForWorld(worldId);
 
             nextSampleTime = 0f;
+            nextIslandScanTime = 0f;
             lastSampleAbsPos = new Vector3(float.NaN, 0f, 0f);
             UpdateRealtimeTransforms();
             SampleNow();
+            ScanChunkPoints();
         }
 
         internal void OnWorldUnloaded()
@@ -106,10 +109,17 @@ namespace RaftAtlas.Core
             coords.Attach();
             UpdateRealtimeTransforms();
 
-            if (Time.unscaledTime >= nextSampleTime)
+            float now = Time.unscaledTime;
+            if (now >= nextSampleTime)
             {
-                nextSampleTime = Time.unscaledTime + 0.5f;
+                nextSampleTime = now + 0.5f;
                 SampleNow();
+            }
+
+            if (now >= nextIslandScanTime)
+            {
+                nextIslandScanTime = now + 1.5f;
+                ScanChunkPoints();
             }
 
             store.TickAutoSave();
@@ -178,8 +188,6 @@ namespace RaftAtlas.Core
 
             for (int i = 0; i < teammates.Count; i++)
                 store.RevealCircle(teammates[i].AbsPos, RevealRadiusMeters * 0.7f);
-
-            ScanChunkPoints();
         }
 
         private void ScanChunkPoints()

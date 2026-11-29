@@ -6,7 +6,7 @@
 
 | 模组名称 | 目录 | Slug | 当前版本 | 类型 | 许可协议 | 核心简介 | 来源 / 上游 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Raft Atlas（航海图志）** | [mods/raft-atlas](../mods/raft-atlas) | `raft-atlas` | `0.1.4` | 原创自研 | CC BY-NC-SA 4.0（禁商用） | 探索迷雾 2D 航海海图（按 `M` 开关、`Space` 回中、`Tab`/`Esc` 关闭、自动补偿世界平移、全手绘木框羊皮纸海面风格）、顶部纤细卷轴方位条 + 3D 悬浮标记、动态普通岛与 8 座专属手绘主线剧情岛（防剧透剪影 + 原版中文 + 简介卡片）、右键可命名标记及联机自动同步（预留 `IMapDataSource` 小地图扩展接口）。 | 本仓库原创 |
+| **Raft Atlas（航海图志）** | [mods/raft-atlas](../mods/raft-atlas) | `raft-atlas` | `0.1.5` | 原创自研 | CC BY-NC-SA 4.0（禁商用） | 探索迷雾 2D 航海海图（按 `M` 开关、`Space` 回中、`Tab`/`Esc` 关闭、自动补偿世界平移、全手绘木框羊皮纸海面风格）、顶部轻量化渐变置底方位条（不挡氧气条）+ 视野内 3D 悬浮标记、动态普通岛与 8 座专属手绘主线剧情岛（防剧透剪影 + 原版中文 + 简介卡片）、右键可命名标记及联机自动同步（预留 `IMapDataSource` 小地图扩展接口）。 | 本仓库原创 |
 | **Raft QoL Plus（更好的体验）** | [mods/raft-qol](../mods/raft-qol) | `raft-qol` | `0.1.7` | 二次开发（Fork） | GNU GPL v3.0 | 基于 `red-socket` 原作 `Raft QoL` 二次开发（附近箱子制作/建造、快速存物等）；本版本新增 i18n 简体中文汉化、装备与工具/电池分档耐久优化、饥饿口渴消耗减缓与状态条变色、客机附近箱子解锁、房主/客机玩法配置同步、分类折叠设置菜单与 HUD 零分配性能优化。 | 上游：`https://github.com/red-socket/raft-qol`<br>旧 Fork（已归档）：`https://github.com/DammnMing/raft-qol-fork` |
 | **Raft Telemetry（木筏性能监测）** | [mods/raft-telemetry](../mods/raft-telemetry) | `raft-telemetry` | `0.1.1` | 原创自研（开发工具） | CC BY-NC-SA 4.0（禁商用） | 轻量级开发者运行态与性能监测模组：无游戏内 UI，每秒聚合 FPS / 1% Low / 帧耗时 / GC / 窗口焦点与联机状态、枚举 RML 模组并捕获日志；支持单文件大小轮转与旧会话自动清理的异步 JSONL 落盘，以及 `127.0.0.1:17890` 只读 HTTP API 与实时监控看板。 | 本仓库原创 |
 | **Raft Updater（模组自动更新）** | [mods/raft-updater](../mods/raft-updater) | `raft-updater` | `0.1.1` | 原创自研（工具模组） | CC BY-NC-SA 4.0（禁商用） | GitHub 仓库模组商店与自动更新器：对接 GitHub Releases（默认 `DammnMing/raft-mods`）启动自动检查并原地覆盖更新（保留固定文件名与 RML 自启）；按 `F8` 打开商店面板浏览仓库模组列表并按需安装/更新，支持 ZIP 魔数校验、加速镜像前缀与 `ghupdate` 控制台命令。 | 本仓库原创 |
