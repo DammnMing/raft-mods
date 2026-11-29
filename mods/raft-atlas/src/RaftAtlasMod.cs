@@ -94,7 +94,7 @@ namespace RaftAtlas
         {
             if (mapOverlay != null && mapOverlay.IsOpen) return true;
             var current = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
-            if (current != null && current.GetComponent<InputField>() != null) return false;
+            if (current != null && current.activeInHierarchy && current.GetComponent<InputField>() != null) return false;
             var canvas = ComponentManager<CanvasHelper>.Value;
             if (canvas != null && !canvas.CanOpenMenu) return false;
             return true;

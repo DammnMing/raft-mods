@@ -75,14 +75,22 @@ namespace RaftAtlas.Ui
         private RectTransform infoCard;
         private Text infoTitle;
         private Text infoBody;
+        private RectTransform infoCloseBtnRect;
 
         // Right-click marker editor popup
         private RectTransform editorCard;
+        private RectTransform editorInputRect;
         private InputField editorNameInput;
         private Text editorSharedBtnText;
         private Text editorTrackedBtnText;
+        private RectTransform editorSharedBtnRect;
+        private RectTransform editorTrackedBtnRect;
+        private RectTransform editorSaveBtnRect;
+        private RectTransform editorDeleteBtnRect;
+        private RectTransform editorCancelBtnRect;
         private GameObject editorDeleteBtnGo;
-        private Button[] iconChoiceBtns = new Button[4];
+        private readonly Button[] iconChoiceBtns = new Button[4];
+        private readonly RectTransform[] iconChoiceRects = new RectTransform[4];
         private string editingMarkerId;
         private Vector3 editingAbsPos;
         private MarkerIconType editingIcon = MarkerIconType.Flag;
@@ -97,6 +105,7 @@ namespace RaftAtlas.Ui
         private float zoom = 1.0f;
         private bool dragging;
         private Vector2 lastMousePos;
+        private Vector2 mouseDownPos;
 
         private int lastFogRev = -1;
         private Vector2 lastFogCenter = new Vector2(float.NaN, 0f);
@@ -141,7 +150,7 @@ namespace RaftAtlas.Ui
 
             CenterOnPlayer();
             if (infoCard != null) infoCard.gameObject.SetActive(false);
-            if (editorCard != null) editorCard.gameObject.SetActive(false);
+            CloseEditorCard();
             if (canvasGo != null) canvasGo.SetActive(true);
             needsSiblingOrderRefresh = true;
             fogDeferredWhileDragging = false;
@@ -154,6 +163,8 @@ namespace RaftAtlas.Ui
             IsOpen = false;
             InputLocked = false;
             dragging = false;
+            CloseEditorCard();
+            if (infoCard != null) infoCard.gameObject.SetActive(false);
             if (canvasGo != null) canvasGo.SetActive(false);
 
             ApplyPlayerLockState(false);
@@ -173,7 +184,7 @@ namespace RaftAtlas.Ui
             {
                 suppressMenuUntilTime = Time.unscaledTime + 0.18f;
                 if (editorCard != null && editorCard.gameObject.activeSelf)
-                    editorCard.gameObject.SetActive(false);
+                    CloseEditorCard();
                 else if (infoCard != null && infoCard.gameObject.activeSelf)
                     infoCard.gameObject.SetActive(false);
                 else
@@ -196,18 +207,111 @@ namespace RaftAtlas.Ui
 
             Helper.SetCursorVisibleAndLockState(true, CursorLockMode.None);
 
-            if (closeBtnRect != null
-                && Input.GetMouseButtonDown(0)
-                && RectTransformUtility.RectangleContainsScreenPoint(closeBtnRect, Input.mousePosition))
-            {
-                Close();
+            if (HandleOverlayPointerClicks())
                 return;
-            }
 
             HandleViewportInput();
             UpdateOceanUv();
             RefreshFogIfNeeded();
             RefreshMapNodes();
+        }
+
+        private bool HandleOverlayPointerClicks()
+        {
+            if (editorCard != null && editorCard.gameObject.activeSelf)
+            {
+                if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+                {
+                    SaveEditedMarker();
+                    return true;
+                }
+
+                if (Input.GetMouseButtonDown(0))
+                {
+                    Vector2 mp = Input.mousePosition;
+                    if (editorSaveBtnRect != null && RectTransformUtility.RectangleContainsScreenPoint(editorSaveBtnRect, mp))
+                    {
+                        SaveEditedMarker();
+                        return true;
+                    }
+                    if (editorDeleteBtnGo != null && editorDeleteBtnGo.activeSelf && editorDeleteBtnRect != null
+                        && RectTransformUtility.RectangleContainsScreenPoint(editorDeleteBtnRect, mp))
+                    {
+                        DeleteEditedMarker();
+                        return true;
+                    }
+                    if (editorCancelBtnRect != null && RectTransformUtility.RectangleContainsScreenPoint(editorCancelBtnRect, mp))
+                    {
+                        CloseEditorCard();
+                        return true;
+                    }
+                    if (editorSharedBtnRect != null && RectTransformUtility.RectangleContainsScreenPoint(editorSharedBtnRect, mp))
+                    {
+                        editingShared = !editingShared;
+                        RefreshEditorToggleTexts();
+                        return true;
+                    }
+                    if (editorTrackedBtnRect != null && RectTransformUtility.RectangleContainsScreenPoint(editorTrackedBtnRect, mp))
+                    {
+                        editingTracked = !editingTracked;
+                        RefreshEditorToggleTexts();
+                        return true;
+                    }
+                    for (int i = 0; i < iconChoiceRects.Length; i++)
+                    {
+                        if (iconChoiceRects[i] != null && RectTransformUtility.RectangleContainsScreenPoint(iconChoiceRects[i], mp))
+                        {
+                            SelectEditorIcon((MarkerIconType)i);
+                            return true;
+                        }
+                    }
+                    if (editorInputRect != null && RectTransformUtility.RectangleContainsScreenPoint(editorInputRect, mp))
+                    {
+                        editorNameInput.ActivateInputField();
+                        return true;
+                    }
+                    if (RectTransformUtility.RectangleContainsScreenPoint(editorCard, mp))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (infoCard != null && infoCard.gameObject.activeSelf && Input.GetMouseButtonDown(0))
+            {
+                Vector2 mp = Input.mousePosition;
+                if (infoCloseBtnRect != null && RectTransformUtility.RectangleContainsScreenPoint(infoCloseBtnRect, mp))
+                {
+                    infoCard.gameObject.SetActive(false);
+                    return true;
+                }
+                if (RectTransformUtility.RectangleContainsScreenPoint(infoCard, mp))
+                {
+                    return true;
+                }
+            }
+
+            if (closeBtnRect != null && Input.GetMouseButtonDown(0)
+                && RectTransformUtility.RectangleContainsScreenPoint(closeBtnRect, Input.mousePosition))
+            {
+                Close();
+                return true;
+            }
+
+            return false;
+        }
+
+        private void CloseEditorCard()
+        {
+            if (editorNameInput != null)
+                editorNameInput.DeactivateInputField();
+            if (EventSystem.current != null && editorNameInput != null
+                && EventSystem.current.currentSelectedGameObject == editorNameInput.gameObject)
+            {
+                EventSystem.current.SetSelectedGameObject(null);
+            }
+            if (editorCard != null)
+                editorCard.gameObject.SetActive(false);
         }
 
         internal void Dispose()
@@ -409,7 +513,6 @@ namespace RaftAtlas.Ui
             colors.highlightedColor = new Color(1.16f, 1.08f, 1.08f, 1f);
             colors.pressedColor = new Color(0.82f, 0.82f, 0.82f, 1f);
             btn.colors = colors;
-            btn.onClick.AddListener(Close);
 
             var txt = UiHelpers.AddText("Label", closeBtnRect, "✕", 22, TextAnchor.MiddleCenter,
                 WarmCreamText, Vector2.zero, new Vector2(btnSize, btnSize), outline: true);
@@ -454,8 +557,9 @@ namespace RaftAtlas.Ui
             infoBody.horizontalOverflow = HorizontalWrapMode.Wrap;
             infoBody.verticalOverflow = VerticalWrapMode.Truncate;
             var closeBtn = UiHelpers.AddButton("CloseInfo", infoCard, zh ? "关闭" : "Close", 12, WoodFrameDark,
-                new Vector2(132f, 62f), new Vector2(54f, 24f), () => infoCard.gameObject.SetActive(false));
+                new Vector2(132f, 62f), new Vector2(54f, 24f), null);
             closeBtn.GetComponentInChildren<Text>().color = WarmCreamText;
+            infoCloseBtnRect = closeBtn.GetComponent<RectTransform>();
             infoCard.gameObject.SetActive(false);
         }
 
@@ -476,6 +580,7 @@ namespace RaftAtlas.Ui
             // Name InputField
             var inputRt = UiHelpers.CreateRect("NameInput", editorCard, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 new Vector2(0f, 58f), new Vector2(276f, 34f));
+            editorInputRect = inputRt;
             UiHelpers.AddImage(inputRt.gameObject, new Color(0.99f, 0.97f, 0.91f, 1f), UiHelpers.WhiteSprite, raycast: true);
             AddPopupBorder(inputRt, new Color(0.45f, 0.32f, 0.18f, 0.9f), 2f);
             var inputText = UiHelpers.AddText("Text", inputRt, "", 15, TextAnchor.MiddleLeft, InkDark, Vector2.zero, new Vector2(256f, 28f), outline: false);
@@ -491,7 +596,6 @@ namespace RaftAtlas.Ui
             string[] iconKeys = { "flag", "chest", "danger", "camp" };
             for (int i = 0; i < 4; i++)
             {
-                int captured = i;
                 var btnRt = UiHelpers.CreateRect("Icon_" + i, editorCard, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                     new Vector2(-96f + i * 64f, 6f), new Vector2(48f, 48f));
                 var icoBg = UiHelpers.AddImage(btnRt.gameObject, new Color(0.84f, 0.76f, 0.62f, 0.9f), UiHelpers.WhiteSprite, raycast: true);
@@ -499,34 +603,39 @@ namespace RaftAtlas.Ui
                 UiHelpers.AddImage(icoRt.gameObject, Color.white, EmbeddedTextures.GetSprite(iconKeys[i]));
                 var btn = btnRt.gameObject.AddComponent<Button>();
                 btn.targetGraphic = icoBg;
-                btn.onClick.AddListener(() => SelectEditorIcon((MarkerIconType)captured));
                 iconChoiceBtns[i] = btn;
+                iconChoiceRects[i] = btnRt;
             }
 
             // Shared & Tracked toggles
             var sharedBtn = UiHelpers.AddButton("SharedBtn", editorCard, "", 13, new Color(0.34f, 0.23f, 0.13f, 1f),
-                new Vector2(-70f, -46f), new Vector2(132f, 30f), () => { editingShared = !editingShared; RefreshEditorToggleTexts(); });
+                new Vector2(-70f, -46f), new Vector2(132f, 30f), null);
             editorSharedBtnText = sharedBtn.GetComponentInChildren<Text>();
             editorSharedBtnText.color = WarmCreamText;
+            editorSharedBtnRect = sharedBtn.GetComponent<RectTransform>();
 
             var trackedBtn = UiHelpers.AddButton("TrackedBtn", editorCard, "", 13, new Color(0.34f, 0.23f, 0.13f, 1f),
-                new Vector2(70f, -46f), new Vector2(132f, 30f), () => { editingTracked = !editingTracked; RefreshEditorToggleTexts(); });
+                new Vector2(70f, -46f), new Vector2(132f, 30f), null);
             editorTrackedBtnText = trackedBtn.GetComponentInChildren<Text>();
             editorTrackedBtnText.color = WarmCreamText;
+            editorTrackedBtnRect = trackedBtn.GetComponent<RectTransform>();
 
             // Save / Delete / Cancel
             var saveBtn = UiHelpers.AddButton("SaveBtn", editorCard, zh ? "保存" : "Save", 14, new Color(0.22f, 0.48f, 0.26f, 1f),
-                new Vector2(-84f, -94f), new Vector2(78f, 30f), SaveEditedMarker);
+                new Vector2(-84f, -94f), new Vector2(78f, 30f), null);
             saveBtn.GetComponentInChildren<Text>().color = WarmCreamText;
+            editorSaveBtnRect = saveBtn.GetComponent<RectTransform>();
 
             var delBtn = UiHelpers.AddButton("DelBtn", editorCard, zh ? "删除" : "Delete", 14, new Color(0.62f, 0.19f, 0.16f, 1f),
-                new Vector2(0f, -94f), new Vector2(78f, 30f), DeleteEditedMarker);
+                new Vector2(0f, -94f), new Vector2(78f, 30f), null);
             delBtn.GetComponentInChildren<Text>().color = WarmCreamText;
             editorDeleteBtnGo = delBtn.gameObject;
+            editorDeleteBtnRect = delBtn.GetComponent<RectTransform>();
 
             var cancelBtn = UiHelpers.AddButton("CancelBtn", editorCard, zh ? "取消" : "Cancel", 14, new Color(0.42f, 0.35f, 0.27f, 1f),
-                new Vector2(84f, -94f), new Vector2(78f, 30f), () => editorCard.gameObject.SetActive(false));
+                new Vector2(84f, -94f), new Vector2(78f, 30f), null);
             cancelBtn.GetComponentInChildren<Text>().color = WarmCreamText;
+            editorCancelBtnRect = cancelBtn.GetComponent<RectTransform>();
 
             editorCard.gameObject.SetActive(false);
         }
@@ -611,7 +720,7 @@ namespace RaftAtlas.Ui
             else if (wasShared)
                 sync.BroadcastRemove(marker.Id);
 
-            editorCard.gameObject.SetActive(false);
+            CloseEditorCard();
         }
 
         private void DeleteEditedMarker()
@@ -623,7 +732,7 @@ namespace RaftAtlas.Ui
                 if (store.RemoveMarker(editingMarkerId) && wasShared)
                     sync.BroadcastRemove(editingMarkerId);
             }
-            editorCard.gameObject.SetActive(false);
+            CloseEditorCard();
         }
 
         private void HandleViewportInput()
@@ -649,6 +758,7 @@ namespace RaftAtlas.Ui
                 {
                     dragging = true;
                     lastMousePos = Input.mousePosition;
+                    mouseDownPos = lastMousePos;
                 }
 
                 if (Input.GetMouseButtonDown(1))
@@ -673,6 +783,20 @@ namespace RaftAtlas.Ui
                 else
                 {
                     dragging = false;
+                    Vector2 upPos = Input.mousePosition;
+                    if ((upPos - mouseDownPos).sqrMagnitude <= 36f)
+                    {
+                        for (int i = nodePool.Count - 1; i >= 0; i--)
+                        {
+                            var node = nodePool[i];
+                            if (!node.Active || !node.LastInteractable) continue;
+                            if (RectTransformUtility.RectangleContainsScreenPoint(node.Root, upPos))
+                            {
+                                OnNodeClicked(node);
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1076,7 +1200,6 @@ namespace RaftAtlas.Ui
                 btn.targetGraphic = img;
                 var txt = UiHelpers.AddText("Label", rt, "", 12, TextAnchor.MiddleCenter, WarmCreamText, new Vector2(0f, -24f), new Vector2(150f, 18f));
                 var createdNode = new MapItemNode { Root = rt, Icon = img, Label = txt, ClickBtn = btn, Active = true, LastLabelColor = WarmCreamText, LastInteractable = true };
-                btn.onClick.AddListener(() => OnNodeClicked(createdNode));
                 nodePool.Add(createdNode);
             }
             var node = nodePool[idx++];

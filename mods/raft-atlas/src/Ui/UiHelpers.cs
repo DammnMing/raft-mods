@@ -95,7 +95,7 @@ namespace RaftAtlas.Ui
             var img = AddImage(rt.gameObject, bgColor, WhiteSprite, raycast: true);
             var btn = rt.gameObject.AddComponent<Button>();
             btn.targetGraphic = img;
-            btn.onClick.AddListener(onClick);
+            if (onClick != null) btn.onClick.AddListener(onClick);
             var t = AddText("Label", rt, label, fontSize, TextAnchor.MiddleCenter, Color.white, Vector2.zero, size, outline: false);
             t.horizontalOverflow = HorizontalWrapMode.Wrap;
             return btn;
