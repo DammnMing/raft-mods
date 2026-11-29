@@ -1,5 +1,10 @@
 # 更新日志（CHANGELOG）
 
+## 0.1.4 - 2026-11-29
+
+- 新增：新增 `RmlHotReloader`，在启动自动更新或商店手动安装/更新后，自动在 RML 中卸载旧版模组、刷新 `.rmod` 元数据并重新加载新版（包含 `RaftUpdater` 自身的独立宿主桥接热重载），无需手动重启游戏
+- 优化：批量更新时自动将 `RaftUpdater` 自身排到最后热重载，避免提前卸载自身中断其余模组更新流程
+
 ## 0.1.3 - 2026-11-29
 
 - 优化：引入 Harmony 输入拦截补丁（`MouseLook.Update`、`Hotbar.HandleHotbarSelection`、`UseItemController.Update`、`PlayerItemManager.CanSwitch`、`CanvasHelper.OpenMenu`），按 `F8` 打开商店面板时立即固定游戏视角、解锁并保持鼠标可用，同时禁用人物移动与热键切栏

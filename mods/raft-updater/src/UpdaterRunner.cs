@@ -330,7 +330,17 @@ namespace RaftUpdater
                 yield break;
             }
 
-            int successCount = 0;
+            // 如果包含 Raft Updater 自身，放到最后处理，避免先卸载自身导致后续模组未更新
+            targets.Sort((a, b) =>
+            {
+                bool aSelf = string.Equals(a.Slug, ModMeta.Slug, StringComparison.OrdinalIgnoreCase);
+                bool bSelf = string.Equals(b.Slug, ModMeta.Slug, StringComparison.OrdinalIgnoreCase);
+                if (aSelf == bSelf) return 0;
+                return aSelf ? 1 : -1;
+            });
+
+            int reloadedCount = 0;
+            int pendingRestartCount = 0;
             List<string> updatedNames = new List<string>();
             for (int i = 0; i < targets.Count; i++)
             {
@@ -340,15 +350,31 @@ namespace RaftUpdater
                 yield return DownloadAndApplyEntry(entry, result => ok = result);
                 if (ok)
                 {
-                    successCount++;
+                    if (entry.State == CatalogItemState.InstalledPendingRestart)
+                        pendingRestartCount++;
+                    else
+                        reloadedCount++;
                     updatedNames.Add(entry.DisplayName + " v" + entry.RemoteVersion);
                 }
             }
 
             isBusy = false;
-            if (successCount > 0)
+            int totalSuccess = reloadedCount + pendingRestartCount;
+            if (totalSuccess > 0)
             {
-                string summary = string.Format("已更新 {0} 个模组（{1}），重启游戏后生效", successCount, string.Join("、", updatedNames.ToArray()));
+                string summary;
+                if (pendingRestartCount == 0)
+                {
+                    summary = string.Format("已更新 {0} 个模组并完成 RML 热重载（{1}）", totalSuccess, string.Join("、", updatedNames.ToArray()));
+                }
+                else if (reloadedCount == 0)
+                {
+                    summary = string.Format("已更新 {0} 个模组（{1}），重启游戏后生效", totalSuccess, string.Join("、", updatedNames.ToArray()));
+                }
+                else
+                {
+                    summary = string.Format("已更新 {0} 个模组（{1} 个热重载生效，{2} 个需重启游戏）", totalSuccess, reloadedCount, pendingRestartCount);
+                }
                 SetStatus(summary);
                 ShowToast("[" + ModMeta.Name + "] " + summary, true);
                 Debug.Log("[" + ModMeta.Name + "] " + summary);
@@ -367,14 +393,18 @@ namespace RaftUpdater
             if (isBusy || entry == null) yield break;
             isBusy = true;
 
+            bool wasInstalled = entry.IsInstalled;
             bool ok = false;
             yield return DownloadAndApplyEntry(entry, result => ok = result);
             isBusy = false;
 
             if (ok)
             {
-                string actionWord = entry.IsInstalled ? "已更新" : "已安装";
-                string msg = string.Format("{0} {1} v{2}，重启游戏后生效", actionWord, entry.DisplayName, entry.RemoteVersion);
+                string actionWord = wasInstalled ? "已更新" : "已安装";
+                string suffix = entry.State == CatalogItemState.InstalledPendingRestart
+                    ? "，重启游戏后生效"
+                    : "，已在 RML 中重载生效";
+                string msg = string.Format("{0} {1} v{2}{3}", actionWord, entry.DisplayName, entry.RemoteVersion, suffix);
                 SetStatus(msg);
                 ShowToast("[" + ModMeta.Name + "] " + msg, true);
                 Debug.Log("[" + ModMeta.Name + "] " + msg);
@@ -432,43 +462,79 @@ namespace RaftUpdater
                 yield break;
             }
 
+            string tmpPath = null;
+            string targetPath = null;
+            bool wasInstalled = entry.IsInstalled;
+            bool shouldLoadAfterUpdate = false;
+
             try
             {
                 if (!Directory.Exists(tempDir))
                     Directory.CreateDirectory(tempDir);
 
-                string tmpPath = Path.Combine(tempDir, entry.Slug + ".rmod.tmp");
+                tmpPath = Path.Combine(tempDir, entry.Slug + ".rmod.tmp");
                 File.WriteAllBytes(tmpPath, data);
 
-                string targetPath = ResolveTargetPath(entry);
-                string targetDir = Path.GetDirectoryName(targetPath);
-                if (!string.IsNullOrEmpty(targetDir) && !Directory.Exists(targetDir))
-                    Directory.CreateDirectory(targetDir);
-
-                File.Copy(tmpPath, targetPath, true);
-                if (File.Exists(tmpPath))
-                    File.Delete(tmpPath);
-
-                bool wasInstalled = entry.IsInstalled;
-                entry.LocalFilePath = targetPath;
-                entry.State = CatalogItemState.InstalledPendingRestart;
-                pendingInstallOverrides[entry.Slug] = entry;
-
+                targetPath = ResolveTargetPath(entry);
                 if (!wasInstalled && config.AutoEnableOnInstall)
                 {
                     string fileName = Path.GetFileName(targetPath);
                     GitHubReleaseClient.TryAddToRmlAutoload(fileName);
+                    shouldLoadAfterUpdate = true;
                 }
-
-                if (onComplete != null) onComplete(true);
+                else
+                {
+                    shouldLoadAfterUpdate = RmlHotReloader.IsLoadedInRml(entry.Slug, targetPath);
+                }
             }
             catch (Exception e)
             {
                 entry.State = CatalogItemState.Failed;
                 entry.LastError = e.Message;
-                Debug.LogError("[" + ModMeta.Name + "] 写入模组失败 (" + entry.Slug + "): " + e);
+                Debug.LogError("[" + ModMeta.Name + "] 准备模组文件失败 (" + entry.Slug + "): " + e);
                 if (onComplete != null) onComplete(false);
+                yield break;
             }
+
+            SetStatus("正在 RML 中卸载并重载 " + entry.DisplayName + " v" + entry.RemoteVersion + "...");
+            NotifyChanged();
+
+            HotReloadResult reloadResult = null;
+            yield return RmlHotReloader.ApplyAndReloadCoroutine(
+                entry.Slug,
+                entry.DisplayName,
+                entry.RemoteVersion,
+                tmpPath,
+                targetPath,
+                shouldLoadAfterUpdate,
+                r => reloadResult = r);
+
+            if (reloadResult == null || !reloadResult.FileUpdated)
+            {
+                entry.State = CatalogItemState.Failed;
+                entry.LastError = reloadResult != null && !string.IsNullOrEmpty(reloadResult.Error)
+                    ? reloadResult.Error
+                    : "写入或热重载失败";
+                if (onComplete != null) onComplete(false);
+                yield break;
+            }
+
+            entry.IsInstalled = true;
+            entry.LocalFilePath = targetPath;
+
+            if (reloadResult.ReloadedInPlace || reloadResult.SelfReloadScheduled)
+            {
+                entry.LocalVersion = entry.RemoteVersion;
+                entry.State = CatalogItemState.UpToDate;
+                pendingInstallOverrides.Remove(entry.Slug);
+            }
+            else
+            {
+                entry.State = CatalogItemState.InstalledPendingRestart;
+                pendingInstallOverrides[entry.Slug] = entry;
+            }
+
+            if (onComplete != null) onComplete(true);
         }
 
         private string ResolveTargetPath(CatalogEntry entry)

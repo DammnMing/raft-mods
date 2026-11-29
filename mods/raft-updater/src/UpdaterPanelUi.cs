@@ -477,7 +477,7 @@ namespace RaftUpdater
             autoEnableBtnLabel = autoEnBtn.GetComponentInChildren<Text>();
 
             string keyName = runner.Config != null ? runner.Config.ToggleKey.ToString() : "F8";
-            Text hint = CreateText("Hint", bottomBar.transform, "按 " + keyName + " / Esc 关闭 · 新装或更新的模组重启游戏后生效", 13, FontStyle.Normal, TextAnchor.MiddleRight, new Color(0.68f, 0.76f, 0.85f, 1f));
+            Text hint = CreateText("Hint", bottomBar.transform, "按 " + keyName + " / Esc 关闭 · 更新后自动在 RML 卸载并重载生效", 13, FontStyle.Normal, TextAnchor.MiddleRight, new Color(0.68f, 0.76f, 0.85f, 1f));
             RectTransform hintRt = hint.GetComponent<RectTransform>();
             hintRt.anchorMin = new Vector2(0.45f, 0f);
             hintRt.anchorMax = new Vector2(1f, 1f);
