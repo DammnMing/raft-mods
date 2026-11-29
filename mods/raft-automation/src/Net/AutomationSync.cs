@@ -1,0 +1,375 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using HarmonyLib;
+using RaftAutomation.Core;
+using Steamworks;
+using Unity.Netcode;
+using UnityEngine;
+
+namespace RaftAutomation.Net
+{
+    internal enum SyncKind : byte
+    {
+        Hello = 1,
+        FullState = 2,
+        ToggleMachine = 3,
+        ToggleRecipe = 4,
+    }
+
+    internal sealed class AutomationSyncMessage : Message
+    {
+        internal const Messages MsgType = (Messages)30301;
+
+        internal SyncKind Kind;
+        internal uint TargetObjectIndex;
+        internal bool Enabled;
+        internal int RecipeIndex = -1;
+        internal readonly List<MachineOverrideEntry> Overrides = new List<MachineOverrideEntry>();
+        internal readonly List<RecipeBindingEntry> Bindings = new List<RecipeBindingEntry>();
+
+        public AutomationSyncMessage() : base(MsgType) { }
+
+        public override void SerializeFast(FastBufferWriter writer)
+        {
+            byte[] payload;
+            using (MemoryStream ms = new MemoryStream())
+            using (BinaryWriter bw = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                bw.Write((byte)Kind);
+                if (Kind == SyncKind.ToggleMachine)
+                {
+                    bw.Write(TargetObjectIndex);
+                    bw.Write(Enabled);
+                }
+                else if (Kind == SyncKind.ToggleRecipe)
+                {
+                    bw.Write(TargetObjectIndex);
+                    bw.Write(RecipeIndex);
+                }
+                else if (Kind == SyncKind.FullState)
+                {
+                    bw.Write(Overrides.Count);
+                    for (int i = 0; i < Overrides.Count; i++)
+                    {
+                        bw.Write(Overrides[i].ObjectIndex);
+                        bw.Write(Overrides[i].Enabled);
+                    }
+                    bw.Write(Bindings.Count);
+                    for (int i = 0; i < Bindings.Count; i++)
+                    {
+                        bw.Write(Bindings[i].TableObjectIndex);
+                        bw.Write(Bindings[i].RecipeIndex);
+                    }
+                }
+                bw.Flush();
+                payload = ms.ToArray();
+            }
+
+            int needed = 6 + payload.Length;
+            if (!writer.TryBeginWrite(needed)) return;
+            writer.WriteValueSafe(t);
+            writer.WriteValueSafe(payload.Length);
+            if (payload.Length > 0)
+                writer.WriteBytesSafe(payload, payload.Length, 0);
+        }
+
+        internal static AutomationSyncMessage DeserializeBytes(byte[] bytes)
+        {
+            AutomationSyncMessage msg = new AutomationSyncMessage();
+            using (MemoryStream ms = new MemoryStream(bytes))
+            using (BinaryReader br = new BinaryReader(ms, Encoding.UTF8))
+            {
+                msg.Kind = (SyncKind)br.ReadByte();
+                if (msg.Kind == SyncKind.ToggleMachine)
+                {
+                    msg.TargetObjectIndex = br.ReadUInt32();
+                    msg.Enabled = br.ReadBoolean();
+                }
+                else if (msg.Kind == SyncKind.ToggleRecipe)
+                {
+                    msg.TargetObjectIndex = br.ReadUInt32();
+                    msg.RecipeIndex = br.ReadInt32();
+                }
+                else if (msg.Kind == SyncKind.FullState)
+                {
+                    int oc = br.ReadInt32();
+                    if (oc >= 0 && oc <= 4096)
+                    {
+                        for (int i = 0; i < oc; i++)
+                        {
+                            msg.Overrides.Add(new MachineOverrideEntry
+                            {
+                                ObjectIndex = br.ReadUInt32(),
+                                Enabled = br.ReadBoolean(),
+                            });
+                        }
+                    }
+
+                    int bc = br.ReadInt32();
+                    if (bc >= 0 && bc <= 4096)
+                    {
+                        for (int i = 0; i < bc; i++)
+                        {
+                            msg.Bindings.Add(new RecipeBindingEntry
+                            {
+                                TableObjectIndex = br.ReadUInt32(),
+                                RecipeIndex = br.ReadInt32(),
+                            });
+                        }
+                    }
+                }
+            }
+            return msg;
+        }
+    }
+
+    internal sealed class AutomationSync
+    {
+        private static AutomationSync instance;
+
+        private readonly WorldStateStore store;
+        private readonly MachineRegistry registry;
+        private readonly HashSet<ulong> knownPeers = new HashSet<ulong>();
+
+        private bool helloSent;
+        private float nextHelloTime;
+
+        public event Action OnStateSynced;
+
+        internal AutomationSync(WorldStateStore store, MachineRegistry registry)
+        {
+            this.store = store;
+            this.registry = registry;
+            instance = this;
+        }
+
+        internal static void Patch(Harmony harmony)
+        {
+            if (harmony == null) return;
+            MethodInfo deserialize = AccessTools.Method(typeof(Raft_Network), "Deserialize", new Type[] { typeof(FastBufferReader) });
+            if (deserialize != null)
+            {
+                harmony.Patch(
+                    deserialize,
+                    prefix: new HarmonyMethod(typeof(AutomationSync), "DeserializePrefix"));
+            }
+        }
+
+        internal void ResetSession()
+        {
+            knownPeers.Clear();
+            helloSent = false;
+            nextHelloTime = 0f;
+        }
+
+        internal void Dispose()
+        {
+            ResetSession();
+            if (instance == this)
+                instance = null;
+        }
+
+        internal void Tick()
+        {
+            if (Raft_Network.InSinglePlayerMode || !ModMeta.IsInWorld())
+                return;
+
+            Raft_Network network = ComponentManager<Raft_Network>.Value;
+            if (network == null) return;
+
+            if (!Raft_Network.IsHost)
+            {
+                if (!helloSent && Time.unscaledTime >= nextHelloTime)
+                {
+                    nextHelloTime = Time.unscaledTime + 2.0f;
+                    SendToHost(network, new AutomationSyncMessage { Kind = SyncKind.Hello });
+                }
+            }
+        }
+
+        internal void SetMachineEnabled(uint objectIndex, MachineKind kind, bool enabled)
+        {
+            if (objectIndex == 0) return;
+
+            if (Raft_Network.IsHost || Raft_Network.InSinglePlayerMode)
+            {
+                bool isDefault = (enabled == MachineRegistry.GetDefaultEnabled(kind));
+                store.SetOverride(objectIndex, enabled, isDefault);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else
+            {
+                Raft_Network network = ComponentManager<Raft_Network>.Value;
+                if (network != null)
+                {
+                    SendToHost(network, new AutomationSyncMessage
+                    {
+                        Kind = SyncKind.ToggleMachine,
+                        TargetObjectIndex = objectIndex,
+                        Enabled = enabled,
+                    });
+                }
+            }
+        }
+
+        internal void SetRecipeBinding(uint tableObjectIndex, int recipeIndex)
+        {
+            if (tableObjectIndex == 0) return;
+
+            if (Raft_Network.IsHost || Raft_Network.InSinglePlayerMode)
+            {
+                store.SetRecipeBinding(tableObjectIndex, recipeIndex);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else
+            {
+                Raft_Network network = ComponentManager<Raft_Network>.Value;
+                if (network != null)
+                {
+                    SendToHost(network, new AutomationSyncMessage
+                    {
+                        Kind = SyncKind.ToggleRecipe,
+                        TargetObjectIndex = tableObjectIndex,
+                        RecipeIndex = recipeIndex,
+                    });
+                }
+            }
+        }
+
+        internal void BroadcastFullState()
+        {
+            if (Raft_Network.InSinglePlayerMode || !Raft_Network.IsHost)
+                return;
+
+            Raft_Network network = ComponentManager<Raft_Network>.Value;
+            if (network == null || network.remoteUsers == null) return;
+
+            AutomationSyncMessage msg = BuildFullStateMessage();
+            foreach (KeyValuePair<Network_UserId, Network_Player> pair in network.remoteUsers)
+            {
+                if (knownPeers.Contains(pair.Key.Id))
+                    SendToPeer(network, pair.Key, msg);
+            }
+        }
+
+        private AutomationSyncMessage BuildFullStateMessage()
+        {
+            AutomationSyncMessage msg = new AutomationSyncMessage { Kind = SyncKind.FullState };
+            store.ExportSnapshot(msg.Overrides, msg.Bindings);
+            return msg;
+        }
+
+        private static bool DeserializePrefix(FastBufferReader reader, ref Message __result)
+        {
+            int startPos = reader.Position;
+            if (reader.Length - startPos < 2 || !reader.TryBeginRead(2))
+                return true;
+
+            short rawType;
+            reader.ReadValueSafe(out rawType);
+            if (rawType != (short)AutomationSyncMessage.MsgType)
+            {
+                reader.Seek(startPos);
+                return true;
+            }
+
+            if (!reader.TryBeginRead(4))
+            {
+                reader.Seek(startPos);
+                return true;
+            }
+
+            int length;
+            reader.ReadValueSafe(out length);
+            if (length < 0 || length > 1048576 || !reader.TryBeginRead(length))
+            {
+                reader.Seek(startPos);
+                return true;
+            }
+
+            byte[] bytes = new byte[length];
+            if (length > 0)
+                reader.ReadBytesSafe(ref bytes, length, 0);
+
+            try
+            {
+                AutomationSyncMessage msg = AutomationSyncMessage.DeserializeBytes(bytes);
+                if (instance != null)
+                    instance.HandleIncoming(msg);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[" + ModMeta.Name + "] 解析同步消息失败: " + ex.Message);
+            }
+
+            __result = null;
+            return false;
+        }
+
+        private void HandleIncoming(AutomationSyncMessage msg)
+        {
+            if (msg == null) return;
+
+            if (msg.Kind == SyncKind.Hello)
+            {
+                if (!Raft_Network.IsHost) return;
+                Raft_Network network = ComponentManager<Raft_Network>.Value;
+                if (network == null || network.remoteUsers == null) return;
+                foreach (KeyValuePair<Network_UserId, Network_Player> pair in network.remoteUsers)
+                    knownPeers.Add(pair.Key.Id);
+                BroadcastFullState();
+            }
+            else if (msg.Kind == SyncKind.FullState)
+            {
+                if (Raft_Network.IsHost) return;
+                helloSent = true;
+                store.ApplySnapshot(msg.Overrides, msg.Bindings, false);
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else if (msg.Kind == SyncKind.ToggleMachine)
+            {
+                if (!Raft_Network.IsHost) return;
+                registry.RefreshIfDue(false);
+                MachineEntry entry;
+                if (registry.TryGetMachine(msg.TargetObjectIndex, out entry))
+                {
+                    bool isDefault = (msg.Enabled == MachineRegistry.GetDefaultEnabled(entry.Kind));
+                    store.SetOverride(msg.TargetObjectIndex, msg.Enabled, isDefault);
+                    BroadcastFullState();
+                    if (OnStateSynced != null) OnStateSynced.Invoke();
+                }
+            }
+            else if (msg.Kind == SyncKind.ToggleRecipe)
+            {
+                if (!Raft_Network.IsHost) return;
+                store.SetRecipeBinding(msg.TargetObjectIndex, msg.RecipeIndex);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+        }
+
+        private static void SendToHost(Raft_Network network, AutomationSyncMessage msg)
+        {
+            if (network == null || !network.HostID.IsValid()) return;
+            SendToPeer(network, network.HostID, msg);
+        }
+
+        private static void SendToPeer(Raft_Network network, Network_UserId target, AutomationSyncMessage msg)
+        {
+            try
+            {
+                if (!target.IsValid()) return;
+                network.SendP2P(target, msg, EP2PSend.k_EP2PSendReliable, NetworkChannel.Channel_Game);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[" + ModMeta.Name + "] 发送同步消息失败: " + ex.Message);
+            }
+        }
+    }
+}
