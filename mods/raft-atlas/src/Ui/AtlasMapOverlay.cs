@@ -61,7 +61,7 @@ namespace RaftAtlas.Ui
 
         private RectTransform gridLayer;
         private RectTransform iconsLayer;
-        private Text coordsFooterText;
+        private RectTransform closeBtnRect;
 
         // Story info popup card
         private RectTransform infoCard;
@@ -167,13 +167,33 @@ namespace RaftAtlas.Ui
                 return;
             }
 
+            if (!IsTyping && Input.GetKeyDown(KeyCode.Tab))
+            {
+                suppressMenuUntilTime = Time.unscaledTime + 0.18f;
+                Close();
+                return;
+            }
+
+            if (!IsTyping && Input.GetKeyDown(KeyCode.Space))
+            {
+                CenterOnPlayer();
+                ForceFogRedraw();
+            }
+
             Helper.SetCursorVisibleAndLockState(true, CursorLockMode.None);
+
+            if (closeBtnRect != null
+                && Input.GetMouseButtonDown(0)
+                && RectTransformUtility.RectangleContainsScreenPoint(closeBtnRect, Input.mousePosition))
+            {
+                Close();
+                return;
+            }
 
             HandleViewportInput();
             UpdateOceanUv();
             RefreshFogIfNeeded();
             RefreshMapNodes();
-            UpdateFooter();
         }
 
         internal void Dispose()
@@ -258,9 +278,9 @@ namespace RaftAtlas.Ui
             var bgRt = UiHelpers.CreateRect("Backdrop", canvasGo.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             UiHelpers.AddImage(bgRt.gameObject, new Color(0.03f, 0.04f, 0.06f, 0.68f), UiHelpers.WhiteSprite, raycast: true);
 
-            // Outer parchment panel + hand-drawn wooden frame (extra padding so 46px wood rim never covers title/footer)
+            // Outer parchment panel + hand-drawn wooden frame (extra padding so 46px wood rim never covers title)
             float panelW = MapWidth + 116f;
-            float panelH = MapHeight + 178f;
+            float panelH = MapHeight + 146f;
             panelRoot = UiHelpers.CreateRect("AtlasPanel", canvasGo.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 Vector2.zero, new Vector2(panelW, panelH));
 
@@ -272,22 +292,14 @@ namespace RaftAtlas.Ui
             panelBgRaw.raycastTarget = true;
 
             // Title bar (safely inside the wooden frame)
-            float headerY = MapHeight * 0.5f + 22f;
+            float headerY = MapHeight * 0.5f + 4f;
             var titleTxt = UiHelpers.AddText("Title", panelRoot, zh ? "航海图志 · 探索海图" : "Raft Atlas · Sea Chart", 24, TextAnchor.MiddleLeft,
                 InkDark, new Vector2(-MapWidth * 0.5f + 225f, headerY), new Vector2(440f, 34f), outline: false);
             titleTxt.fontStyle = FontStyle.Bold;
 
-            var centerBtn = UiHelpers.AddButton("CenterBtn", panelRoot, zh ? "回中" : "Center", 14, new Color(0.32f, 0.22f, 0.13f, 1f),
-                new Vector2(MapWidth * 0.5f - 102f, headerY), new Vector2(88f, 28f), () => { CenterOnPlayer(); ForceFogRedraw(); });
-            centerBtn.GetComponentInChildren<Text>().color = WarmCreamText;
-
-            var closeBtn = UiHelpers.AddButton("CloseBtn", panelRoot, "✕", 16, new Color(0.62f, 0.18f, 0.15f, 1f),
-                new Vector2(MapWidth * 0.5f - 20f, headerY), new Vector2(36f, 28f), Close);
-            closeBtn.GetComponentInChildren<Text>().color = WarmCreamText;
-
             // Viewport (hand-drawn ocean)
             viewportRect = UiHelpers.CreateRect("Viewport", panelRoot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Vector2(0f, -4f), new Vector2(MapWidth, MapHeight));
+                new Vector2(0f, -18f), new Vector2(MapWidth, MapHeight));
             UiHelpers.AddImage(viewportRect.gameObject, new Color(0.06f, 0.38f, 0.50f, 1f), UiHelpers.WhiteSprite, raycast: true);
             viewportRect.gameObject.AddComponent<RectMask2D>();
 
@@ -330,10 +342,6 @@ namespace RaftAtlas.Ui
             // Inner brass trim around viewport
             AddPopupBorder(viewportRect, new Color(0.26f, 0.16f, 0.08f, 0.9f), 2f);
 
-            // Footer hint
-            coordsFooterText = UiHelpers.AddText("Footer", panelRoot, "", 13, TextAnchor.MiddleLeft,
-                InkMuted, new Vector2(0f, -MapHeight * 0.5f - 28f), new Vector2(MapWidth, 24f), outline: false);
-
             // Hand-drawn 9-sliced wooden frame overlay on top of panel edges (non-raycast)
             var frameRt = UiHelpers.CreateRect("WoodFrameOverlay", panelRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             var frameSprite = EmbeddedTextures.GetSlicedSprite("wood_frame", new Vector4(115f, 115f, 115f, 125f));
@@ -343,6 +351,7 @@ namespace RaftAtlas.Ui
                 frameImg.type = Image.Type.Sliced;
             }
 
+            BuildCloseButton(panelW, panelH);
             BuildInfoCard(zh, parchmentTex);
             BuildEditorCard(zh, parchmentTex);
 
@@ -369,10 +378,53 @@ namespace RaftAtlas.Ui
             return new MapItemNode { Root = rt, Icon = img, Label = txt, Active = true };
         }
 
+        private void BuildCloseButton(float panelW, float panelH)
+        {
+            const float btnSize = 54f;
+            var pos = new Vector2(panelW * 0.5f + 8f + btnSize * 0.5f, panelH * 0.5f - btnSize * 0.5f);
+            closeBtnRect = UiHelpers.CreateRect("CloseBtnFrame", panelRoot,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                pos, new Vector2(btnSize, btnSize));
+
+            var bgImg = UiHelpers.AddImage(closeBtnRect.gameObject, new Color(0.58f, 0.16f, 0.13f, 1f), UiHelpers.WhiteSprite, raycast: true);
+            var btn = closeBtnRect.gameObject.AddComponent<Button>();
+            btn.targetGraphic = bgImg;
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.16f, 1.08f, 1.08f, 1f);
+            colors.pressedColor = new Color(0.82f, 0.82f, 0.82f, 1f);
+            btn.colors = colors;
+            btn.onClick.AddListener(Close);
+
+            var txt = UiHelpers.AddText("Label", closeBtnRect, "✕", 22, TextAnchor.MiddleCenter,
+                WarmCreamText, Vector2.zero, new Vector2(btnSize, btnSize), outline: true);
+            txt.fontStyle = FontStyle.Bold;
+
+            // Matching wooden + brass border & corner rivets (non-raycast)
+            AddPopupBorder(closeBtnRect, WoodFrameDark, 5f);
+            var innerTrim = UiHelpers.CreateRect("InnerTrim", closeBtnRect, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-10f, -10f));
+            AddPopupBorder(innerTrim, BrassGold, 2f);
+
+            Vector2[] corners =
+            {
+                new Vector2(-btnSize * 0.5f + 3.5f,  btnSize * 0.5f - 3.5f),
+                new Vector2( btnSize * 0.5f - 3.5f,  btnSize * 0.5f - 3.5f),
+                new Vector2(-btnSize * 0.5f + 3.5f, -btnSize * 0.5f + 3.5f),
+                new Vector2( btnSize * 0.5f - 3.5f, -btnSize * 0.5f + 3.5f)
+            };
+            for (int i = 0; i < corners.Length; i++)
+            {
+                var rivet = UiHelpers.CreateRect("Rivet_" + i, closeBtnRect,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    corners[i], new Vector2(7f, 7f));
+                UiHelpers.AddImage(rivet.gameObject, BrassGold, UiHelpers.WhiteSprite, raycast: false);
+            }
+        }
+
         private void BuildInfoCard(bool zh, Texture2D parchmentTex)
         {
             infoCard = UiHelpers.CreateRect("StoryInfoCard", panelRoot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Vector2(-MapWidth * 0.5f + 195f, -MapHeight * 0.5f + 115f), new Vector2(350f, 178f));
+                new Vector2(-MapWidth * 0.5f + 195f, -MapHeight * 0.5f + 101f), new Vector2(350f, 178f));
             var bg = infoCard.gameObject.AddComponent<RawImage>();
             bg.texture = parchmentTex;
             bg.color = new Color(0.98f, 0.94f, 0.86f, 0.98f);
@@ -882,16 +934,6 @@ namespace RaftAtlas.Ui
                 infoBody.text = zh ? info.DescZh : info.DescEn;
             }
             infoCard.gameObject.SetActive(true);
-        }
-
-        private void UpdateFooter()
-        {
-            bool zh = UiHelpers.IsChineseLocale();
-            int px = Mathf.RoundToInt(data.PlayerAbsPos.x);
-            int pz = Mathf.RoundToInt(data.PlayerAbsPos.z);
-            coordsFooterText.text = zh
-                ? $"当前坐标 ({px}, {pz})  |  缩放 {zoom:0.0}x  |  左键拖拽 · 滚轮缩放 · 右键添加/编辑标记 · 点击剧情岛查看简介 · M/Esc 关闭"
-                : $"Pos ({px}, {pz})  |  Zoom {zoom:0.0}x  |  LMB Drag · Scroll Zoom · RMB Add/Edit Waypoint · Click Story Island for Info · M/Esc Close";
         }
 
         private MapItemNode AcquireNode(ref int idx)

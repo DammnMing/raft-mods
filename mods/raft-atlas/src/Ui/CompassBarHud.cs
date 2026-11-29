@@ -9,10 +9,10 @@ namespace RaftAtlas.Ui
     // Top PUBG/Palworld-style rolling compass bar + 3D world-space waypoint & teammate badges.
     internal sealed class CompassBarHud
     {
-        private const float BarWidth = 480f;
-        private const float BarHeight = 126f;
-        private const float StripSpanWidth = 360f;
-        private const float FovDegrees = 136f; // Visible horizontal span on the bar
+        private const float BarWidth = 580f;
+        private const float BarHeight = 82f;
+        private const float StripSpanWidth = 450f;
+        private const float FovDegrees = 144f; // Visible horizontal span on the bar
 
         private sealed class CompassBlip
         {
@@ -109,7 +109,7 @@ namespace RaftAtlas.Ui
                 new Vector2(0f, -6f),
                 new Vector2(BarWidth, BarHeight));
             var ribbonImg = UiHelpers.AddImage(barRoot.gameObject, new Color(1f, 1f, 1f, 0.78f), EmbeddedTextures.GetSprite("compass_ribbon"));
-            ribbonImg.preserveAspect = true;
+            ribbonImg.preserveAspect = false;
 
             // Clipped strip inside the parchment scroll body
             var maskRt = UiHelpers.CreateRect(
@@ -118,8 +118,8 @@ namespace RaftAtlas.Ui
                 Vector2.zero,
                 Vector2.one,
                 new Vector2(0.5f, 0.5f),
-                new Vector2(0f, -2f),
-                new Vector2(-116f, -44f));
+                new Vector2(0f, -1f),
+                new Vector2(-128f, -20f));
             maskRt.gameObject.AddComponent<RectMask2D>();
             stripRect = maskRt;
 
@@ -138,17 +138,17 @@ namespace RaftAtlas.Ui
                     new Vector2(0.5f, 0.5f),
                     new Vector2(0.5f, 0.5f),
                     Vector2.zero,
-                    new Vector2(36f, 34f));
+                    new Vector2(36f, 26f));
                 Color baseCol = dirs[i] == "N" ? inkNorth : (major ? inkDark : inkMuted);
                 var txt = UiHelpers.AddText(
                     "Txt",
                     tickRt,
                     dirs[i],
-                    major ? 16 : 12,
+                    major ? 15 : 11,
                     TextAnchor.MiddleCenter,
                     baseCol,
-                    new Vector2(0f, -6f),
-                    new Vector2(36f, 24f),
+                    new Vector2(0f, -3f),
+                    new Vector2(36f, 22f),
                     outline: false);
                 txt.fontStyle = major ? FontStyle.Bold : FontStyle.Normal;
                 cardinalTicks.Add(tickRt);
@@ -242,7 +242,7 @@ namespace RaftAtlas.Ui
             if (float.IsNaN(blip.LastX) || Mathf.Abs(blip.LastX - x) > 0.5f)
             {
                 blip.LastX = x;
-                blip.Root.anchoredPosition = new Vector2(x, 8f);
+                blip.Root.anchoredPosition = new Vector2(x, 6f);
             }
             if (blip.LastText != label)
             {
@@ -340,10 +340,10 @@ namespace RaftAtlas.Ui
             while (blipPool.Count <= index)
             {
                 var rt = UiHelpers.CreateRect("Blip_" + blipPool.Count, stripRect,
-                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(48f, 28f));
-                var iconRt = UiHelpers.CreateRect("Icon", rt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 3f), new Vector2(18f, 18f));
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(48f, 26f));
+                var iconRt = UiHelpers.CreateRect("Icon", rt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 3f), new Vector2(16f, 16f));
                 var icon = UiHelpers.AddImage(iconRt.gameObject, Color.white, null);
-                var lbl = UiHelpers.AddText("Text", rt, "", 10, TextAnchor.MiddleCenter, new Color(0.24f, 0.15f, 0.08f, 0.92f), new Vector2(0f, -11f), new Vector2(72f, 14f), outline: false);
+                var lbl = UiHelpers.AddText("Text", rt, "", 10, TextAnchor.MiddleCenter, new Color(0.24f, 0.15f, 0.08f, 0.92f), new Vector2(0f, -9f), new Vector2(72f, 14f), outline: false);
                 blipPool.Add(new CompassBlip { Root = rt, Icon = icon, Label = lbl });
             }
             return blipPool[index];

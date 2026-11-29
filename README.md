@@ -10,7 +10,7 @@
 
 | 模组名称 | 当前版本 | 类型 / 协议 | 核心功能简介 | 详细文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Raft Atlas（航海图志）** | `0.1.2` | 原创自研<br>`CC BY-NC-SA 4.0` | 按 `M` 打开全手绘羊皮纸风格 2D 探索迷雾海图（自动补偿世界平移、不漂移），配备顶部卷轴方位条与 3D 悬浮标点、动态普通岛、8 座专属手绘主线剧情岛（防剧透剪影 + 简介卡）以及联机标记自动同步。 | [查看详情](mods/raft-atlas/README.md) |
+| **Raft Atlas（航海图志）** | `0.1.3` | 原创自研<br>`CC BY-NC-SA 4.0` | 按 `M` 打开全手绘羊皮纸风格 2D 探索迷雾海图（`Space` 回中、`Tab`/`Esc` 关闭、自动补偿世界平移不漂移），配备顶部纤细卷轴方位条与 3D 悬浮标点、动态普通岛、8 座专属手绘主线剧情岛（防剧透剪影 + 简介卡）以及联机标记自动同步。 | [查看详情](mods/raft-atlas/README.md) |
 | **Raft QoL Plus（更好的体验）** | `0.1.7` | 二次开发<br>`GNU GPL v3.0` | 基于 `red-socket/raft-qol` 二开：附近箱子制作/建造/快速堆叠、一键整理、长按自动填充、快捷船舵帆锚引擎控制，并新增完整简体中文汉化、装备/工具分档耐久、饥饿口渴减速与状态条变色、客机附近箱子解锁与房主配置自动同步。 | [查看详情](mods/raft-qol/README.md) |
 | **Raft Telemetry（木筏性能监测）** | `0.1.1` | 原创自研（开发工具）<br>`CC BY-NC-SA 4.0` | 轻量级无 UI 性能与运行态监控：每秒记录 FPS、1% Low、帧耗时、GC 与联机/木筏状态，捕获 RML 模组状态与日志并异步轮转落盘，提供 `127.0.0.1:17890` 只读 HTTP API 与实时网页看板。 | [查看详情](mods/raft-telemetry/README.md) |
 
@@ -21,7 +21,7 @@
 
 ## 安装与使用（RML）
 
-1. 前往本仓库 [**Releases**](https://github.com/DammnMing/raft-mods/releases) 下载对应模组的最新 `.rmod` 文件（例如 `RaftAtlas-0.1.2.rmod`、`RaftQoLPlus-0.1.7.rmod`）。
+1. 前往本仓库 [**Releases**](https://github.com/DammnMing/raft-mods/releases) 下载对应模组的最新 `.rmod` 文件（例如 `RaftAtlas-0.1.3.rmod`、`RaftQoLPlus-0.1.7.rmod`）。
 2. 将 `.rmod` 文件放入 Raft 游戏根目录下的 `mods/` 文件夹中。
 3. 通过 **RML 启动器** 启动游戏，按 `F9` 打开模组管理器勾选加载（可勾选“启动时自动加载”）。
 4. **注意**：替换更新 `.rmod` 文件时请重启游戏，避免热重载仍沿用旧版程序集。
