@@ -42,84 +42,64 @@ namespace RaftAutomation.Core
 
             float radius = config.SearchRadius;
 
-            // 1. 熔炉与烤炉（已排除净水器）
-            IReadOnlyList<Block_CookingStand> stands = registry.CookingStands;
-            for (int i = 0; i < stands.Count; i++)
+            foreach (KeyValuePair<uint, MachineEntry> kv in registry.AllMachines)
             {
-                Block_CookingStand stand = stands[i];
-                if (stand == null) continue;
-                CookingStand net = stand.GetComponentInParent<CookingStand>();
-                if (net == null || net.ObjectIndex == 0) continue;
-
-                MachineKind kind = MachineRegistry.ClassifyStand(stand);
-                if (!MachineRegistry.IsMachineEnabled(kind, net.ObjectIndex, store))
+                MachineEntry entry = kv.Value;
+                if (entry.Component == null || entry.Transform == null)
                     continue;
 
-                ChestHelper.GetCandidateChests(stand.transform.position, radius, chestBuffer);
-                if (chestBuffer.Count > 0)
+                if (!MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store))
+                    continue;
+
+                if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer)
                 {
-                    try { SingleInputProcessor.Process(stand, net, config, chestBuffer); }
-                    catch (Exception ex) { LogThrottled("SingleInput", ex); }
+                    CookingTable table = entry.Component as CookingTable;
+                    if (table == null) continue;
+                    int recipeIdx;
+                    if (!store.TryGetRecipeIndex(entry.ObjectIndex, out recipeIdx) || recipeIdx < 0)
+                        continue;
+                    SO_CookingTable_Recipe recipe = table.GetRecipeFromIndex(recipeIdx);
+                    if (recipe == null) continue;
+
+                    ChestHelper.GetCandidateChests(entry.Transform.position, radius, chestBuffer);
+                    if (chestBuffer.Count > 0)
+                    {
+                        try { RecipeTableProcessor.Process(table, recipe, config, chestBuffer); }
+                        catch (Exception ex) { LogThrottled("RecipeTable", ex); }
+                    }
                 }
-            }
-
-            // 2. 烹饪锅与榨汁机（必须已绑定配方且处于开启状态）
-            IReadOnlyList<CookingTable> tables = registry.CookingTables;
-            for (int i = 0; i < tables.Count; i++)
-            {
-                CookingTable table = tables[i];
-                if (table == null || table.ObjectIndex == 0) continue;
-
-                MachineKind kind = (table is CookingTable_Juicer) ? MachineKind.Juicer : MachineKind.CookingPot;
-                if (!MachineRegistry.IsMachineEnabled(kind, table.ObjectIndex, store))
-                    continue;
-
-                int recipeIdx;
-                if (!store.TryGetRecipeIndex(table.ObjectIndex, out recipeIdx) || recipeIdx < 0)
-                    continue;
-
-                SO_CookingTable_Recipe recipe = table.GetRecipeFromIndex(recipeIdx);
-                if (recipe == null) continue;
-
-                ChestHelper.GetCandidateChests(table.transform.position, radius, chestBuffer);
-                if (chestBuffer.Count > 0)
+                else if (entry.Kind == MachineKind.BiofuelExtractor)
                 {
-                    try { RecipeTableProcessor.Process(table, recipe, config, chestBuffer); }
-                    catch (Exception ex) { LogThrottled("RecipeTable", ex); }
+                    Placeable_BiofuelExtractor bio = entry.Component as Placeable_BiofuelExtractor;
+                    if (bio == null) continue;
+                    ChestHelper.GetCandidateChests(entry.Transform.position, radius, chestBuffer);
+                    if (chestBuffer.Count > 0)
+                    {
+                        try { ExtractorProcessor.ProcessBiofuel(bio, config, chestBuffer); }
+                        catch (Exception ex) { LogThrottled("Biofuel", ex); }
+                    }
                 }
-            }
-
-            // 3. 生物燃料精炼机
-            IReadOnlyList<Placeable_BiofuelExtractor> bios = registry.BiofuelExtractors;
-            for (int i = 0; i < bios.Count; i++)
-            {
-                Placeable_BiofuelExtractor bio = bios[i];
-                if (bio == null || bio.ObjectIndex == 0) continue;
-                if (!MachineRegistry.IsMachineEnabled(MachineKind.BiofuelExtractor, bio.ObjectIndex, store))
-                    continue;
-
-                ChestHelper.GetCandidateChests(bio.transform.position, radius, chestBuffer);
-                if (chestBuffer.Count > 0)
+                else if (entry.Kind == MachineKind.Recycler)
                 {
-                    try { ExtractorProcessor.ProcessBiofuel(bio, config, chestBuffer); }
-                    catch (Exception ex) { LogThrottled("Biofuel", ex); }
+                    Placeable_RecyclerExtractor rec = entry.Component as Placeable_RecyclerExtractor;
+                    if (rec == null) continue;
+                    ChestHelper.GetCandidateChests(entry.Transform.position, radius, chestBuffer);
+                    if (chestBuffer.Count > 0)
+                    {
+                        try { ExtractorProcessor.ProcessRecycler(rec, config, chestBuffer); }
+                        catch (Exception ex) { LogThrottled("Recycler", ex); }
+                    }
                 }
-            }
-
-            // 4. 回收机（默认关闭，手动开启后运行）
-            IReadOnlyList<Placeable_RecyclerExtractor> recyclers = registry.Recyclers;
-            for (int i = 0; i < recyclers.Count; i++)
-            {
-                Placeable_RecyclerExtractor rec = recyclers[i];
-                if (rec == null || rec.ObjectIndex == 0) continue;
-                if (!MachineRegistry.IsMachineEnabled(MachineKind.Recycler, rec.ObjectIndex, store))
-                    continue;
-
-                ChestHelper.GetCandidateChests(rec.transform.position, radius, chestBuffer);
-                if (chestBuffer.Count > 0)
+                else
                 {
-                    try { ExtractorProcessor.ProcessRecycler(rec, config, chestBuffer); }
-                    catch (Exception ex) { LogThrottled("Recycler", ex); }
+                    Block_CookingStand stand = entry.Component as Block_CookingStand;
+                    if (stand == null || entry.StandNetwork == null) continue;
+                    ChestHelper.GetCandidateChests(entry.Transform.position, radius, chestBuffer);
+                    if (chestBuffer.Count > 0)
+                    {
+                        try { SingleInputProcessor.Process(stand, entry.StandNetwork, config, chestBuffer); }
+                        catch (Exception ex) { LogThrottled("SingleInput", ex); }
+                    }
                 }
             }
         }

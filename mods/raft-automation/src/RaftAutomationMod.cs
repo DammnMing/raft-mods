@@ -39,6 +39,7 @@ namespace RaftAutomation
             sync.OnStateSynced += OnSyncUpdated;
 
             harmony = new Harmony("com.dammnming.raftautomation");
+            MachineRegistry.Patch(harmony);
             AutomationSync.Patch(harmony);
             InteractionController.Patch(harmony);
             ChestBadgeUi.Patch(harmony);
@@ -74,7 +75,7 @@ namespace RaftAutomation
         {
             worldLoaded = true;
             ChestHelper.ClearTracking();
-            registry.Invalidate();
+            registry.ScanInitialWorld();
             store.LoadForCurrentWorld();
             runner.ResetTimer();
             interaction.MarkHighlightsDirty();
@@ -119,6 +120,7 @@ namespace RaftAutomation
             if (interaction != null) { interaction.Dispose(); interaction = null; }
             if (audio != null) { audio.Dispose(); audio = null; }
             if (sync != null) { sync.Dispose(); sync = null; }
+            if (registry != null) { registry.Dispose(); registry = null; }
 
             Debug.Log("[" + ModMeta.Name + "] 已卸载并清理完成。");
         }

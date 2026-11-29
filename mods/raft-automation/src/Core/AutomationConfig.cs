@@ -22,6 +22,7 @@ namespace RaftAutomation.Core
         public bool AllowPrimaryChestFallback = false;
         public bool PlaySound = true;
         public bool ShowChestBadge = true;
+        public bool ShowMachineBadges = true;
         public bool ToggleWithShiftRightClick = true;
         public int AlternateToggleKey = (int)KeyCode.None;
         public int SettingsKey = (int)KeyCode.F7;

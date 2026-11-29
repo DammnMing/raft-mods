@@ -35,6 +35,7 @@ namespace RaftAutomation.Ui
         private Text fallbackVal;
         private Text soundVal;
         private Text badgeVal;
+        private Text machineBadgeVal;
         private Text keyVal;
 
         public static bool InputLocked { get; private set; }
@@ -183,18 +184,18 @@ namespace RaftAutomation.Ui
             pRt.anchorMin = new Vector2(0.5f, 0.5f);
             pRt.anchorMax = new Vector2(0.5f, 0.5f);
             pRt.pivot = new Vector2(0.5f, 0.5f);
-            pRt.sizeDelta = new Vector2(620f, 540f);
+            pRt.sizeDelta = new Vector2(620f, 590f);
 
             Image pBg = panel.AddComponent<Image>();
             pBg.color = new Color(0.11f, 0.14f, 0.18f, 0.96f);
 
             CreateText(panel.transform, font, "Raft Automation — 木筏自动化设置", 24, FontStyle.Bold,
-                new Color(0.98f, 0.85f, 0.42f, 1f), new Vector2(0f, 230f), new Vector2(540f, 38f));
+                new Color(0.98f, 0.85f, 0.42f, 1f), new Vector2(0f, 255f), new Vector2(540f, 38f));
 
-            CreateButton(panel.transform, font, "×", new Vector2(275f, 232f), new Vector2(36f, 36f),
+            CreateButton(panel.transform, font, "×", new Vector2(275f, 257f), new Vector2(36f, 36f),
                 new Color(0.55f, 0.20f, 0.20f, 1f), () => SetOpen(false));
 
-            float y = 170f;
+            float y = 195f;
             float step = 46f;
 
             enabledVal = CreateToggleRow(panel.transform, font, "自动化总开关", y, () => { config.Enabled = !config.Enabled; SaveAndRefresh(); }); y -= step;
@@ -215,13 +216,15 @@ namespace RaftAutomation.Ui
                 () => { config.PlaySound = !config.PlaySound; SaveAndRefresh(); }); y -= step;
             badgeVal = CreateToggleRow(panel.transform, font, "打开箱子时显示关联提示", y,
                 () => { config.ShowChestBadge = !config.ShowChestBadge; SaveAndRefresh(); }); y -= step;
+            machineBadgeVal = CreateToggleRow(panel.transform, font, "机器顶部显示自动化标", y,
+                () => { config.ShowMachineBadges = !config.ShowMachineBadges; SaveAndRefresh(); }); y -= step;
             keyVal = CreateToggleRow(panel.transform, font, "快捷开关方式", y,
                 () => { config.ToggleWithShiftRightClick = !config.ToggleWithShiftRightClick; SaveAndRefresh(); });
 
             CreateText(panel.transform, font,
                 "操作说明：对着机器或配方纸按住 Shift+右键 开关/绑定；按 F7 或 Esc 关闭面板",
                 14, FontStyle.Normal, new Color(0.75f, 0.80f, 0.85f, 1f),
-                new Vector2(0f, -238f), new Vector2(580f, 32f));
+                new Vector2(0f, -264f), new Vector2(580f, 32f));
 
             rootObj.SetActive(false);
         }
@@ -243,6 +246,7 @@ namespace RaftAutomation.Ui
             fallbackVal.text = config.AllowPrimaryChestFallback ? "允许顺延" : "仅最近1个";
             soundVal.text = config.PlaySound ? "开启" : "静音";
             badgeVal.text = config.ShowChestBadge ? "显示" : "隐藏";
+            machineBadgeVal.text = config.ShowMachineBadges ? "显示" : "隐藏";
             keyVal.text = config.ToggleWithShiftRightClick ? "Shift + 右键" : "已禁用右键";
         }
 

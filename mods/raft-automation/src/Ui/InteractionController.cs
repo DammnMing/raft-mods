@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using RaftAutomation.Core;
@@ -12,6 +11,7 @@ namespace RaftAutomation.Ui
     internal sealed class InteractionController
     {
         private const float RayDistance = 4.5f;
+        private const float MachineBadgeVisibleDistSqr = 64.0f; // 8m 内显示
 
         private readonly AutomationConfig config;
         private readonly WorldStateStore store;
@@ -22,6 +22,12 @@ namespace RaftAutomation.Ui
         private readonly Dictionary<CookingTable_Recipe_UI, GameObject> highlightBadges = new Dictionary<CookingTable_Recipe_UI, GameObject>();
         private readonly HashSet<CookingTable_Recipe_UI> desiredHighlighted = new HashSet<CookingTable_Recipe_UI>();
         private readonly List<CookingTable_Recipe_UI> staleUis = new List<CookingTable_Recipe_UI>();
+
+        private readonly Dictionary<uint, GameObject> machineBadges = new Dictionary<uint, GameObject>();
+        private readonly HashSet<uint> desiredMachines = new HashSet<uint>();
+        private readonly List<uint> staleMachineIds = new List<uint>();
+
+        private readonly RaycastHit[] hitBuffer = new RaycastHit[16];
 
         private Camera cachedCam;
         private float nextCamLookupTime;
@@ -93,7 +99,10 @@ namespace RaftAutomation.Ui
             {
                 nextHighlightSyncTime = Time.unscaledTime + 1.0f;
                 SyncRecipeHighlights();
+                SyncMachineBadges();
             }
+
+            UpdateBillboardRotations();
 
             if (settingsOpen || CanvasHelper.ActiveMenu != MenuType.None)
             {
@@ -113,9 +122,7 @@ namespace RaftAutomation.Ui
             }
 
             if (triggerPressed)
-            {
                 HandleToggleAttempt();
-            }
 
             if (Time.unscaledTime < toastExpireTime && !string.IsNullOrEmpty(toastMsg))
             {
@@ -134,6 +141,33 @@ namespace RaftAutomation.Ui
             else
             {
                 HideHud();
+            }
+        }
+
+        private void UpdateBillboardRotations()
+        {
+            Camera cam = GetMainCamera();
+            if (cam == null) return;
+
+            Quaternion camRot = cam.transform.rotation;
+            Vector3 camPos = cam.transform.position;
+
+            foreach (KeyValuePair<CookingTable_Recipe_UI, GameObject> kv in highlightBadges)
+            {
+                GameObject go = kv.Value;
+                if (go != null && go.activeSelf)
+                    go.transform.rotation = camRot;
+            }
+
+            foreach (KeyValuePair<uint, GameObject> kv in machineBadges)
+            {
+                GameObject go = kv.Value;
+                if (go == null) continue;
+                bool visible = (go.transform.position - camPos).sqrMagnitude <= MachineBadgeVisibleDistSqr;
+                if (go.activeSelf != visible)
+                    go.SetActive(visible);
+                if (visible)
+                    go.transform.rotation = camRot;
             }
         }
 
@@ -169,7 +203,6 @@ namespace RaftAutomation.Ui
             }
 
             int currentBound;
-            store.TryGetRecipeIndex(table.ObjectIndex, out currentBound);
             int targetIndex = (int)recipeUi.Recipe.RecipeIndex;
 
             bool binding = !(store.TryGetRecipeIndex(table.ObjectIndex, out currentBound) && currentBound == targetIndex);
@@ -214,6 +247,7 @@ namespace RaftAutomation.Ui
 
             string name = MachineRegistry.GetDisplayName(entry.Kind);
             ShowToast("⚙ " + name + " 自动化：" + (next ? "已开启" : "已关闭"), 2.0f);
+            MarkHighlightsDirty();
         }
 
         private void UpdateHoverPrompt()
@@ -255,13 +289,22 @@ namespace RaftAutomation.Ui
 
         private CookingTable_Recipe_UI RaycastRecipeUi(Ray ray)
         {
-            RaycastHit hit;
-            if (Physics.Raycast(ray, out hit, RayDistance, ~0, QueryTriggerInteraction.Collide))
+            int count = Physics.RaycastNonAlloc(ray, hitBuffer, RayDistance, ~0, QueryTriggerInteraction.Collide);
+            float bestPhysDist = float.MaxValue;
+            CookingTable_Recipe_UI physUi = null;
+
+            for (int i = 0; i < count; i++)
             {
+                RaycastHit hit = hitBuffer[i];
+                if (hit.collider == null || hit.distance >= bestPhysDist) continue;
                 CookingTable_Recipe_UI ui = hit.collider.GetComponentInParent<CookingTable_Recipe_UI>();
                 if (ui != null && ui.Recipe != null)
-                    return ui;
+                {
+                    bestPhysDist = hit.distance;
+                    physUi = ui;
+                }
             }
+            if (physUi != null) return physUi;
 
             registry.RefreshIfDue(false);
             IReadOnlyList<CookingTable_Recipe_UI> uis = registry.RecipeUis;
@@ -291,15 +334,41 @@ namespace RaftAutomation.Ui
         private bool RaycastMachine(Ray ray, out MachineEntry entry)
         {
             entry = default(MachineEntry);
-            RaycastHit hit;
-            if (!Physics.Raycast(ray, out hit, RayDistance, ~0, QueryTriggerInteraction.Ignore))
-                return false;
+            int count = Physics.RaycastNonAlloc(ray, hitBuffer, RayDistance, ~0, QueryTriggerInteraction.Collide);
+            if (count <= 0) return false;
 
-            Transform t = hit.collider.transform;
+            float bestDist = float.MaxValue;
+            bool found = false;
+
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = hitBuffer[i];
+                if (hit.collider == null || hit.distance >= bestDist) continue;
+
+                MachineEntry candidate;
+                if (TryExtractMachine(hit.collider.transform, out candidate))
+                {
+                    bestDist = hit.distance;
+                    entry = candidate;
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
+        private static bool TryExtractMachine(Transform t, out MachineEntry entry)
+        {
+            entry = default(MachineEntry);
+            if (t == null) return false;
+
             Block_CookingStand stand = t.GetComponentInParent<Block_CookingStand>();
+            CookingStand net = t.GetComponentInParent<CookingStand>();
+            if (stand == null && net != null)
+                stand = net.blockCookingStand;
             if (stand != null && !(stand is Block_CookingStand_Purifier))
             {
-                CookingStand net = stand.GetComponentInParent<CookingStand>();
+                if (net == null) net = stand.GetComponentInParent<CookingStand>();
                 if (net != null && net.ObjectIndex != 0)
                 {
                     entry = new MachineEntry
@@ -403,15 +472,81 @@ namespace RaftAutomation.Ui
             foreach (CookingTable_Recipe_UI ui in desiredHighlighted)
             {
                 if (!highlightBadges.ContainsKey(ui))
-                    highlightBadges[ui] = CreateRecipeHighlightBadge(ui);
+                    highlightBadges[ui] = CreateWorldBadge(ui.transform, new Vector3(0f, 0.24f, 0f), "★ 自动配方",
+                        new Color(0.95f, 0.72f, 0.12f, 0.94f), new Color(0.12f, 0.08f, 0.02f, 1f), 170f, 40f);
             }
         }
 
-        private static GameObject CreateRecipeHighlightBadge(CookingTable_Recipe_UI ui)
+        private void SyncMachineBadges()
         {
-            GameObject root = new GameObject("RaftAutomation_RecipeHighlight");
-            root.transform.SetParent(ui.transform, false);
-            root.transform.localPosition = new Vector3(0f, 0.22f, -0.02f);
+            desiredMachines.Clear();
+
+            if (config.Enabled && config.ShowMachineBadges)
+            {
+                foreach (KeyValuePair<uint, MachineEntry> kv in registry.AllMachines)
+                {
+                    MachineEntry entry = kv.Value;
+                    if (entry.Component == null || entry.Transform == null) continue;
+                    if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer) continue;
+                    if (MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store))
+                        desiredMachines.Add(entry.ObjectIndex);
+                }
+            }
+
+            staleMachineIds.Clear();
+            foreach (KeyValuePair<uint, GameObject> kv in machineBadges)
+            {
+                if (kv.Value == null || !desiredMachines.Contains(kv.Key))
+                {
+                    if (kv.Value != null) Object.Destroy(kv.Value);
+                    staleMachineIds.Add(kv.Key);
+                }
+            }
+            for (int i = 0; i < staleMachineIds.Count; i++)
+                machineBadges.Remove(staleMachineIds[i]);
+
+            foreach (uint id in desiredMachines)
+            {
+                if (machineBadges.ContainsKey(id)) continue;
+                MachineEntry entry;
+                if (!registry.TryGetMachine(id, out entry) || entry.Transform == null) continue;
+
+                Vector3 worldPos = ComputeMachineBadgePosition(entry);
+                Vector3 localOffset = entry.Transform.InverseTransformPoint(worldPos);
+                GameObject badge = CreateWorldBadge(entry.Transform, localOffset, "⚙ 自动中",
+                    new Color(0.12f, 0.18f, 0.24f, 0.90f), new Color(0.98f, 0.85f, 0.40f, 1f), 140f, 34f);
+                machineBadges[id] = badge;
+            }
+        }
+
+        private static Vector3 ComputeMachineBadgePosition(MachineEntry entry)
+        {
+            Renderer[] rends = entry.Transform.GetComponentsInChildren<Renderer>();
+            if (rends != null && rends.Length > 0)
+            {
+                Bounds combined = rends[0].bounds;
+                for (int i = 1; i < rends.Length; i++)
+                {
+                    if (rends[i] != null)
+                        combined.Encapsulate(rends[i].bounds);
+                }
+                return new Vector3(combined.center.x, combined.max.y + 0.22f, combined.center.z);
+            }
+            return entry.Transform.position + new Vector3(0f, 1.25f, 0f);
+        }
+
+        private static GameObject CreateWorldBadge(
+            Transform parent,
+            Vector3 localOffset,
+            string text,
+            Color bgColor,
+            Color textColor,
+            float width,
+            float height)
+        {
+            GameObject root = new GameObject("RaftAutomation_WorldBadge");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = localOffset;
             root.transform.localRotation = Quaternion.identity;
             root.transform.localScale = new Vector3(0.0028f, 0.0028f, 0.0028f);
 
@@ -419,10 +554,11 @@ namespace RaftAutomation.Ui
             canvas.renderMode = RenderMode.WorldSpace;
 
             RectTransform rt = root.GetComponent<RectTransform>();
-            rt.sizeDelta = new Vector2(180f, 44f);
+            rt.sizeDelta = new Vector2(width, height);
 
             Image bg = root.AddComponent<Image>();
-            bg.color = new Color(0.95f, 0.72f, 0.12f, 0.92f);
+            bg.color = bgColor;
+            bg.raycastTarget = false;
 
             GameObject textGo = new GameObject("Label");
             textGo.transform.SetParent(root.transform, false);
@@ -434,11 +570,12 @@ namespace RaftAutomation.Ui
 
             Text label = textGo.AddComponent<Text>();
             label.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            label.fontSize = 22;
+            label.fontSize = 20;
             label.fontStyle = FontStyle.Bold;
             label.alignment = TextAnchor.MiddleCenter;
-            label.color = new Color(0.12f, 0.08f, 0.02f, 1f);
-            label.text = "★ 自动配方";
+            label.color = textColor;
+            label.text = text;
+            label.raycastTarget = false;
 
             return root;
         }
@@ -530,6 +667,13 @@ namespace RaftAutomation.Ui
             }
             highlightBadges.Clear();
             desiredHighlighted.Clear();
+
+            foreach (KeyValuePair<uint, GameObject> kv in machineBadges)
+            {
+                if (kv.Value != null) Object.Destroy(kv.Value);
+            }
+            machineBadges.Clear();
+            desiredMachines.Clear();
         }
 
         public void Dispose()

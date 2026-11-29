@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -43,6 +45,8 @@ namespace RaftAutomation.Core
 
     internal sealed class MachineRegistry
     {
+        private static MachineRegistry instance;
+
         private readonly List<Block_CookingStand> cookingStands = new List<Block_CookingStand>();
         private readonly List<CookingTable> cookingTables = new List<CookingTable>();
         private readonly List<Placeable_BiofuelExtractor> biofuelExtractors = new List<Placeable_BiofuelExtractor>();
@@ -50,17 +54,104 @@ namespace RaftAutomation.Core
         private readonly List<CookingTable_Recipe_UI> recipeUis = new List<CookingTable_Recipe_UI>();
 
         private readonly Dictionary<uint, MachineEntry> byIndex = new Dictionary<uint, MachineEntry>();
-        private float nextRefreshTime;
+        private readonly List<uint> staleKeys = new List<uint>();
+        private bool initialScanned;
 
         public IReadOnlyList<Block_CookingStand> CookingStands { get { return cookingStands; } }
         public IReadOnlyList<CookingTable> CookingTables { get { return cookingTables; } }
         public IReadOnlyList<Placeable_BiofuelExtractor> BiofuelExtractors { get { return biofuelExtractors; } }
         public IReadOnlyList<Placeable_RecyclerExtractor> Recyclers { get { return recyclers; } }
         public IReadOnlyList<CookingTable_Recipe_UI> RecipeUis { get { return recipeUis; } }
+        public IReadOnlyDictionary<uint, MachineEntry> AllMachines { get { return byIndex; } }
+
+        public MachineRegistry()
+        {
+            instance = this;
+        }
+
+        public static void Patch(Harmony harmony)
+        {
+            if (harmony == null) return;
+
+            TryPostfix(harmony, typeof(CookingStand), "Start", "PostfixCookingStand");
+            TryPostfix(harmony, typeof(CookingStand), "OnDestroy", "PostfixCookingStandDestroy");
+            TryPostfix(harmony, typeof(Block_CookingStand), "OnFinishedPlacement", "PostfixBlockStand");
+
+            TryPostfix(harmony, typeof(CookingTable), "OnBlockPlaced", "PostfixCookingTable");
+            TryPostfix(harmony, typeof(CookingTable), "Awake", "PostfixCookingTable");
+            TryPostfix(harmony, typeof(CookingTable), "OnDestroy", "PostfixCookingTableDestroy");
+
+            TryPostfix(harmony, typeof(Placeable_Extractor), "OnBlockPlaced", "PostfixExtractor");
+            TryPostfix(harmony, typeof(Placeable_Extractor), "OnDestroy", "PostfixExtractorDestroy");
+
+            TryPostfix(harmony, typeof(CookingTable_Recipe_UI), "Start", "PostfixRecipeUi");
+            TryPostfix(harmony, typeof(CookingTable_Recipe_UI), "ShowRecipe", "PostfixRecipeUi");
+        }
+
+        private static void TryPostfix(Harmony harmony, Type t, string methodName, string postfixName)
+        {
+            MethodInfo m = AccessTools.Method(t, methodName);
+            if (m != null)
+                harmony.Patch(m, postfix: new HarmonyMethod(typeof(MachineRegistry), postfixName));
+        }
+
+        private static void PostfixCookingStand(CookingStand __instance)
+        {
+            if (instance != null && __instance != null && __instance.blockCookingStand != null)
+                instance.RegisterStand(__instance.blockCookingStand, __instance);
+        }
+
+        private static void PostfixBlockStand(Block_CookingStand __instance)
+        {
+            if (instance != null && __instance != null)
+                instance.RegisterStand(__instance, __instance.GetComponentInParent<CookingStand>());
+        }
+
+        private static void PostfixCookingStandDestroy(CookingStand __instance)
+        {
+            if (instance != null && __instance != null && __instance.ObjectIndex != 0)
+                instance.byIndex.Remove(__instance.ObjectIndex);
+        }
+
+        private static void PostfixCookingTable(CookingTable __instance)
+        {
+            if (instance != null && __instance != null)
+                instance.RegisterTable(__instance);
+        }
+
+        private static void PostfixCookingTableDestroy(CookingTable __instance)
+        {
+            if (instance != null && __instance != null && __instance.ObjectIndex != 0)
+                instance.byIndex.Remove(__instance.ObjectIndex);
+        }
+
+        private static void PostfixExtractor(Placeable_Extractor __instance)
+        {
+            if (instance != null && __instance != null)
+                instance.RegisterExtractor(__instance);
+        }
+
+        private static void PostfixExtractorDestroy(Placeable_Extractor __instance)
+        {
+            if (instance != null && __instance != null && __instance.ObjectIndex != 0)
+                instance.byIndex.Remove(__instance.ObjectIndex);
+        }
+
+        private static void PostfixRecipeUi(CookingTable_Recipe_UI __instance)
+        {
+            if (instance != null && __instance != null)
+                instance.RegisterRecipeUi(__instance);
+        }
 
         public void Invalidate()
         {
-            nextRefreshTime = 0f;
+            initialScanned = false;
+        }
+
+        public void Dispose()
+        {
+            Clear();
+            if (instance == this) instance = null;
         }
 
         public void Clear()
@@ -71,95 +162,155 @@ namespace RaftAutomation.Core
             recyclers.Clear();
             recipeUis.Clear();
             byIndex.Clear();
-            nextRefreshTime = 0f;
+            initialScanned = false;
         }
 
-        public void RefreshIfDue(bool force)
+        public void ScanInitialWorld()
         {
-            if (!force && Time.unscaledTime < nextRefreshTime)
-                return;
-            nextRefreshTime = Time.unscaledTime + 3.0f;
-
             cookingStands.Clear();
             cookingTables.Clear();
             biofuelExtractors.Clear();
             recyclers.Clear();
             recipeUis.Clear();
             byIndex.Clear();
+            initialScanned = true;
 
             Block_CookingStand[] stands = Object.FindObjectsOfType<Block_CookingStand>();
             for (int i = 0; i < stands.Length; i++)
             {
-                Block_CookingStand s = stands[i];
-                if (s == null || !s.hasBeenPlaced) continue;
-                if (s is Block_CookingStand_Purifier) continue;
-                CookingStand net = s.GetComponentInParent<CookingStand>();
-                if (net == null || net.ObjectIndex == 0) continue;
-
-                cookingStands.Add(s);
-                MachineKind kind = ClassifyStand(s);
-                byIndex[net.ObjectIndex] = new MachineEntry
-                {
-                    ObjectIndex = net.ObjectIndex,
-                    Kind = kind,
-                    Component = s,
-                    StandNetwork = net,
-                    Transform = s.transform,
-                };
+                if (stands[i] != null)
+                    RegisterStand(stands[i], stands[i].GetComponentInParent<CookingStand>());
             }
 
             CookingTable[] tables = Object.FindObjectsOfType<CookingTable>();
             for (int i = 0; i < tables.Length; i++)
-            {
-                CookingTable t = tables[i];
-                if (t == null || !t.hasBeenPlaced || t.ObjectIndex == 0) continue;
-                cookingTables.Add(t);
-                MachineKind kind = (t is CookingTable_Juicer) ? MachineKind.Juicer : MachineKind.CookingPot;
-                byIndex[t.ObjectIndex] = new MachineEntry
-                {
-                    ObjectIndex = t.ObjectIndex,
-                    Kind = kind,
-                    Component = t,
-                    Transform = t.transform,
-                };
-            }
+                RegisterTable(tables[i]);
 
             Placeable_BiofuelExtractor[] bios = Object.FindObjectsOfType<Placeable_BiofuelExtractor>();
             for (int i = 0; i < bios.Length; i++)
-            {
-                Placeable_BiofuelExtractor b = bios[i];
-                if (b == null || !b.hasBeenPlaced || b.ObjectIndex == 0) continue;
-                biofuelExtractors.Add(b);
-                byIndex[b.ObjectIndex] = new MachineEntry
-                {
-                    ObjectIndex = b.ObjectIndex,
-                    Kind = MachineKind.BiofuelExtractor,
-                    Component = b,
-                    Transform = b.transform,
-                };
-            }
+                RegisterExtractor(bios[i]);
 
             Placeable_RecyclerExtractor[] recs = Object.FindObjectsOfType<Placeable_RecyclerExtractor>();
             for (int i = 0; i < recs.Length; i++)
-            {
-                Placeable_RecyclerExtractor r = recs[i];
-                if (r == null || !r.hasBeenPlaced || r.ObjectIndex == 0) continue;
-                recyclers.Add(r);
-                byIndex[r.ObjectIndex] = new MachineEntry
-                {
-                    ObjectIndex = r.ObjectIndex,
-                    Kind = MachineKind.Recycler,
-                    Component = r,
-                    Transform = r.transform,
-                };
-            }
+                RegisterExtractor(recs[i]);
 
             CookingTable_Recipe_UI[] uis = Object.FindObjectsOfType<CookingTable_Recipe_UI>();
             for (int i = 0; i < uis.Length; i++)
+                RegisterRecipeUi(uis[i]);
+        }
+
+        public void RefreshIfDue(bool force)
+        {
+            if (force || !initialScanned)
             {
-                if (uis[i] != null && uis[i].Recipe != null)
-                    recipeUis.Add(uis[i]);
+                ScanInitialWorld();
+                return;
             }
+            PruneNulls();
+        }
+
+        private void PruneNulls()
+        {
+            PruneList(cookingStands);
+            PruneList(cookingTables);
+            PruneList(biofuelExtractors);
+            PruneList(recyclers);
+            PruneList(recipeUis);
+
+            staleKeys.Clear();
+            foreach (KeyValuePair<uint, MachineEntry> kv in byIndex)
+            {
+                if (kv.Value.Component == null)
+                    staleKeys.Add(kv.Key);
+            }
+            for (int i = 0; i < staleKeys.Count; i++)
+                byIndex.Remove(staleKeys[i]);
+        }
+
+        private static void PruneList<T>(List<T> list) where T : Object
+        {
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                if (list[i] == null)
+                    list.RemoveAt(i);
+            }
+        }
+
+        private void RegisterStand(Block_CookingStand s, CookingStand net)
+        {
+            if (s == null || !s.hasBeenPlaced) return;
+            if (s is Block_CookingStand_Purifier) return;
+            if (net == null || net.ObjectIndex == 0) return;
+
+            if (!cookingStands.Contains(s))
+                cookingStands.Add(s);
+
+            byIndex[net.ObjectIndex] = new MachineEntry
+            {
+                ObjectIndex = net.ObjectIndex,
+                Kind = ClassifyStand(s),
+                Component = s,
+                StandNetwork = net,
+                Transform = s.transform,
+            };
+        }
+
+        private void RegisterTable(CookingTable t)
+        {
+            if (t == null || !t.hasBeenPlaced || t.ObjectIndex == 0) return;
+            if (!cookingTables.Contains(t))
+                cookingTables.Add(t);
+
+            byIndex[t.ObjectIndex] = new MachineEntry
+            {
+                ObjectIndex = t.ObjectIndex,
+                Kind = (t is CookingTable_Juicer) ? MachineKind.Juicer : MachineKind.CookingPot,
+                Component = t,
+                Transform = t.transform,
+            };
+        }
+
+        private void RegisterExtractor(Placeable_Extractor e)
+        {
+            if (e == null || !e.hasBeenPlaced || e.ObjectIndex == 0) return;
+
+            Placeable_BiofuelExtractor bio = e as Placeable_BiofuelExtractor;
+            if (bio != null)
+            {
+                if (!biofuelExtractors.Contains(bio))
+                    biofuelExtractors.Add(bio);
+
+                byIndex[bio.ObjectIndex] = new MachineEntry
+                {
+                    ObjectIndex = bio.ObjectIndex,
+                    Kind = MachineKind.BiofuelExtractor,
+                    Component = bio,
+                    Transform = bio.transform,
+                };
+                return;
+            }
+
+            Placeable_RecyclerExtractor rec = e as Placeable_RecyclerExtractor;
+            if (rec != null)
+            {
+                if (!recyclers.Contains(rec))
+                    recyclers.Add(rec);
+
+                byIndex[rec.ObjectIndex] = new MachineEntry
+                {
+                    ObjectIndex = rec.ObjectIndex,
+                    Kind = MachineKind.Recycler,
+                    Component = rec,
+                    Transform = rec.transform,
+                };
+            }
+        }
+
+        private void RegisterRecipeUi(CookingTable_Recipe_UI ui)
+        {
+            if (ui == null || ui.Recipe == null) return;
+            if (!recipeUis.Contains(ui))
+                recipeUis.Add(ui);
         }
 
         public bool TryGetMachine(uint objectIndex, out MachineEntry entry)
@@ -169,15 +320,17 @@ namespace RaftAutomation.Core
 
         public static MachineKind ClassifyStand(Block_CookingStand stand)
         {
-            if (stand is Block_CookingStand_Electric)
+            if (stand == null) return MachineKind.Grill;
+            string n = stand.name;
+            bool hasSmelterName = !string.IsNullOrEmpty(n) && n.IndexOf("Smelter", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool hasElectricName = !string.IsNullOrEmpty(n) && n.IndexOf("Electric", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (stand is Block_CookingStand_Smelter || hasSmelterName)
+                return hasElectricName ? MachineKind.ElectricSmelter : MachineKind.Smelter;
+
+            if (stand is Block_CookingStand_Electric || hasElectricName)
                 return MachineKind.ElectricGrill;
-            if (stand is Block_CookingStand_Smelter)
-            {
-                string n = stand.name;
-                if (!string.IsNullOrEmpty(n) && n.IndexOf("Electric", StringComparison.OrdinalIgnoreCase) >= 0)
-                    return MachineKind.ElectricSmelter;
-                return MachineKind.Smelter;
-            }
+
             return MachineKind.Grill;
         }
 
