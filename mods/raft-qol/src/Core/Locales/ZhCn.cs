@@ -92,6 +92,9 @@ namespace RaftQoL.Core.Locales
             { "feature.LowOxygenAlert.name", "低氧警示与语音提醒" },
             { "setting.HUD.LowOxygenAlert.Red edge vignette", "低氧边缘红光闪烁" },
             { "setting.HUD.LowOxygenAlert.Voice warning", "低氧语音提醒" },
+            { "setting.HUD.LowOxygenAlert.Voice language", "语音语言" },
+            { "enum.OxygenVoiceLanguage.Chinese", "中文" },
+            { "enum.OxygenVoiceLanguage.English", "英文" },
             { "setting.HUD.LowOxygenAlert.Voice volume", "语音音量" },
 
             // Inventory

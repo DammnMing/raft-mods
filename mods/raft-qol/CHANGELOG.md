@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.9, 2026-11-29
+
+### Added
+- **5% critical oxygen tier & repeating alert (`HUD.LowOxygenAlert`):** added a 5% critical oxygen threshold with faster red edge pulsing (`3.2 Hz`), a sharp triple-beep + `"危险"` / `"Danger"` voice warning, and a repeating `2.5s` triple-beep alert until surfacing.
+- **Bilingual voice switcher:** added `Voice language` (`Chinese` / `English`) in `HUD.LowOxygenAlert` settings (`语音语言：中文 / 英文`).
+
+### Changed
+- **Cold AI system voice & concise prompts:** replaced the warm radio voice lines with concise, synthesized cold AI system prompts (`30%` single beep + `"氧气低"` / `"O2 low"`, `15%` double beep + `"缺氧"` / `"O2 critical"`, `5%` triple beep + `"危险"` / `"Danger"`).
+
 ## 0.1.8, 2026-11-29
 
 ### Added
@@ -54,6 +63,15 @@
 - **HUD & i18n performance:** cached CJK font checks in `Locale.EnsureCjkFont`, added dirty-checking in `HudText` to avoid redundant UGUI rebuilds, and pooled/cached `PlayerMarkers` labels with threshold-gated `RectTransform` updates for zero per-frame allocations when steady.
 
 ### Unreleased
+
+## 0.1.9, 2026-11-29
+
+### Added
+- **5% critical oxygen tier & repeating alert (`HUD.LowOxygenAlert`):** added a 5% critical oxygen threshold with faster red edge pulsing (`3.2 Hz`), a sharp triple-beep + `"危险"` / `"Danger"` voice warning, and a repeating `2.5s` triple-beep alert until surfacing.
+- **Bilingual voice switcher:** added `Voice language` (`Chinese` / `English`) in `HUD.LowOxygenAlert` settings (`语音语言：中文 / 英文`).
+
+### Changed
+- **Cold AI system voice & concise prompts:** replaced the warm radio voice lines with concise, synthesized cold AI system prompts (`30%` single beep + `"氧气低"` / `"O2 low"`, `15%` double beep + `"缺氧"` / `"O2 critical"`, `5%` triple beep + `"危险"` / `"Danger"`).
 
 ## 0.1.8, 2026-11-29
 

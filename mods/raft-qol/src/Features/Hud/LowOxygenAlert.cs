@@ -6,20 +6,29 @@ using Object = UnityEngine.Object;
 
 namespace RaftQoL.Features.Hud
 {
-    // Pulsing red screen-edge glow and two spoken warnings (30% and 15%) while diving on low oxygen.
+    public enum OxygenVoiceLanguage
+    {
+        Chinese,
+        English,
+    }
+
+    // Pulsing red screen-edge glow and three-tier system voice warnings (30%, 15%, 5% + loop) while diving on low oxygen.
     public sealed class LowOxygenAlert : Feature
     {
         public override string Id => "LowOxygenAlert";
         public override string Module => "HUD";
         public override string Name => "Low oxygen alert";
-        public override string Description => "Pulsing red screen edges and voice warnings at 30% and 15% oxygen while diving.";
+        public override string Description => "Pulsing red screen edges and system voice warnings at 30%, 15%, and 5% oxygen while diving.";
         public override bool InVanillaPlus => true;
 
         private const float Stage1 = 0.30f;
         private const float Stage2 = 0.15f;
+        private const float Stage3 = 0.05f;
+        private const float Stage3LoopInterval = 2.5f;
 
         private ConfigEntry<bool> vignetteEnabled;
         private ConfigEntry<bool> voiceEnabled;
+        private ConfigEntry<OxygenVoiceLanguage> voiceLanguage;
         private ConfigEntry<float> voiceVolume;
 
         private GameObject root;
@@ -30,12 +39,15 @@ namespace RaftQoL.Features.Hud
         private float lastAlpha = -1f;
         private bool warned30;
         private bool warned15;
+        private bool warned5;
+        private float nextStage3BeepAt;
         private float worldLoadedAt;
 
         protected override void BindSettings()
         {
             vignetteEnabled = Bind("Red edge vignette", true, "Pulse a red glow around the screen edges when oxygen is low.");
-            voiceEnabled = Bind("Voice warning", true, "Speak a warning at 30% and 15% oxygen.");
+            voiceEnabled = Bind("Voice warning", true, "Play system voice warnings at 30%, 15%, and 5% oxygen (with repeating alert below 5%).");
+            voiceLanguage = Bind("Voice language", OxygenVoiceLanguage.Chinese, "Language of the low-oxygen system voice warnings.");
             voiceVolume = Bind("Voice volume", 0.85f, "Volume of the voice warnings.", new AcceptableValueRange<float>(0f, 1f));
         }
 
@@ -44,6 +56,8 @@ namespace RaftQoL.Features.Hud
             worldLoadedAt = Time.unscaledTime;
             warned30 = false;
             warned15 = false;
+            warned5 = false;
+            nextStage3BeepAt = 0f;
         }
 
         public override void OnWorldUnloaded() => Teardown();
@@ -66,6 +80,8 @@ namespace RaftQoL.Features.Hud
             lastAlpha = -1f;
             warned30 = false;
             warned15 = false;
+            warned5 = false;
+            nextStage3BeepAt = 0f;
         }
 
         public override void Update()
@@ -84,7 +100,7 @@ namespace RaftQoL.Features.Hud
             {
                 bool urgent = ratio < Stage2;
                 float depth = urgent ? 1f - ratio / Stage2 : 1f - (ratio - Stage2) / (Stage1 - Stage2);
-                float freq = urgent ? 2.2f : 1.0f;
+                float freq = ratio < Stage3 ? 3.2f : (urgent ? 2.2f : 1.0f);
                 float max = urgent ? Mathf.Lerp(0.30f, 0.62f, depth) : Mathf.Lerp(0.08f, 0.28f, depth);
                 float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * freq * 2f * Mathf.PI);
                 target = max * (0.35f + 0.65f * pulse);
@@ -98,6 +114,8 @@ namespace RaftQoL.Features.Hud
             {
                 warned30 = false;
                 warned15 = false;
+                warned5 = false;
+                nextStage3BeepAt = 0f;
             }
         }
 
@@ -122,20 +140,43 @@ namespace RaftQoL.Features.Hud
         {
             if (ratio >= 0.40f) warned30 = false;
             if (ratio >= 0.25f) warned15 = false;
+            if (ratio >= 0.10f)
+            {
+                warned5 = false;
+                nextStage3BeepAt = 0f;
+            }
 
-            bool warmup = Time.unscaledTime - worldLoadedAt < 1f;
+            float now = Time.unscaledTime;
+            bool warmup = now - worldLoadedAt < 1f;
             bool play = voiceEnabled.Value && !warmup && voiceVolume.Value > 0.001f;
+            OxygenVoiceLanguage lang = voiceLanguage.Value;
 
-            if (ratio <= Stage2 && !warned15)
+            if (ratio <= Stage3)
+            {
+                if (!warned5)
+                {
+                    warned5 = true;
+                    warned15 = true;
+                    warned30 = true;
+                    nextStage3BeepAt = now + Stage3LoopInterval;
+                    if (play) Play(OxygenVoiceAssets.GetWarn5(lang));
+                }
+                else if (play && now >= nextStage3BeepAt)
+                {
+                    nextStage3BeepAt = now + Stage3LoopInterval;
+                    Play(OxygenVoiceAssets.Alert5Loop);
+                }
+            }
+            else if (ratio <= Stage2 && !warned15)
             {
                 warned15 = true;
                 warned30 = true;
-                if (play) Play(OxygenVoiceAssets.Warn15);
+                if (play) Play(OxygenVoiceAssets.GetWarn15(lang));
             }
-            else if (ratio <= Stage1 && ratio > Stage2 && !warned30)
+            else if (ratio <= Stage1 && !warned30)
             {
                 warned30 = true;
-                if (play) Play(OxygenVoiceAssets.Warn30);
+                if (play) Play(OxygenVoiceAssets.GetWarn30(lang));
             }
         }
 
