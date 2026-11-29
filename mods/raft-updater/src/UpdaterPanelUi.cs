@@ -16,6 +16,8 @@ namespace RaftUpdater
         private Text autoEnableBtnLabel;
         private Button refreshBtn;
         private Button updateAllBtn;
+        private ScrollRect scrollRect;
+        private RectTransform viewportRect;
         private RectTransform listContent;
         private Font cachedFont;
 
@@ -23,6 +25,15 @@ namespace RaftUpdater
         private bool prevCursorVisible;
         private CursorLockMode prevCursorLock;
         private readonly List<GameObject> rowObjects = new List<GameObject>();
+        private readonly List<ClickTarget> staticButtons = new List<ClickTarget>();
+        private readonly List<ClickTarget> rowButtons = new List<ClickTarget>();
+
+        private sealed class ClickTarget
+        {
+            public Button Button;
+            public RectTransform Rect;
+            public Action OnClick;
+        }
 
         public bool IsVisible { get { return isVisible; } }
 
@@ -41,6 +52,56 @@ namespace RaftUpdater
         public void Toggle()
         {
             SetVisible(!isVisible);
+        }
+
+        public void HandleMouseClick(Vector2 screenPos)
+        {
+            if (!isVisible)
+                return;
+
+            for (int i = 0; i < staticButtons.Count; i++)
+            {
+                ClickTarget t = staticButtons[i];
+                if (t.Button != null && t.Button.interactable && t.Rect != null
+                    && RectTransformUtility.RectangleContainsScreenPoint(t.Rect, screenPos))
+                {
+                    if (t.OnClick != null)
+                        t.OnClick();
+                    return;
+                }
+            }
+
+            if (viewportRect != null && RectTransformUtility.RectangleContainsScreenPoint(viewportRect, screenPos))
+            {
+                for (int i = 0; i < rowButtons.Count; i++)
+                {
+                    ClickTarget t = rowButtons[i];
+                    if (t.Button != null && t.Button.interactable && t.Rect != null
+                        && RectTransformUtility.RectangleContainsScreenPoint(t.Rect, screenPos))
+                    {
+                        if (t.OnClick != null)
+                            t.OnClick();
+                        return;
+                    }
+                }
+            }
+        }
+
+        public void HandleMouseScroll(float deltaY)
+        {
+            if (!isVisible || scrollRect == null || viewportRect == null || listContent == null)
+                return;
+
+            if (!RectTransformUtility.RectangleContainsScreenPoint(viewportRect, Input.mousePosition))
+                return;
+
+            float contentH = listContent.rect.height;
+            float viewH = viewportRect.rect.height;
+            if (contentH <= viewH + 1f)
+                return;
+
+            float step = (deltaY * 72f) / (contentH - viewH);
+            scrollRect.verticalNormalizedPosition = Mathf.Clamp01(scrollRect.verticalNormalizedPosition + step);
         }
 
         public void SetVisible(bool visible)
@@ -150,6 +211,7 @@ namespace RaftUpdater
 
         private void ClearRows()
         {
+            rowButtons.Clear();
             for (int i = 0; i < rowObjects.Count; i++)
             {
                 if (rowObjects[i] != null)
@@ -271,22 +333,23 @@ namespace RaftUpdater
             scrollRt.offsetMin = new Vector2(16f, 58f);
             scrollRt.offsetMax = new Vector2(-16f, -116f);
 
-            ScrollRect scrollRect = scrollObj.AddComponent<ScrollRect>();
+            scrollRect = scrollObj.AddComponent<ScrollRect>();
             scrollRect.horizontal = false;
             scrollRect.vertical = true;
             scrollRect.scrollSensitivity = 32f;
 
             GameObject viewport = CreateRectObject("Viewport", scrollObj.transform);
-            RectTransform vpRt = viewport.GetComponent<RectTransform>();
-            vpRt.anchorMin = Vector2.zero;
-            vpRt.anchorMax = Vector2.one;
-            vpRt.offsetMin = Vector2.zero;
-            vpRt.offsetMax = Vector2.zero;
+            viewportRect = viewport.GetComponent<RectTransform>();
+            viewportRect.anchorMin = Vector2.zero;
+            viewportRect.anchorMax = Vector2.one;
+            viewportRect.offsetMin = Vector2.zero;
+            viewportRect.offsetMax = Vector2.zero;
             Image vpImg = viewport.AddComponent<Image>();
             vpImg.color = new Color(0.06f, 0.08f, 0.11f, 0.85f);
+            vpImg.raycastTarget = false;
             Mask vpMask = viewport.AddComponent<Mask>();
             vpMask.showMaskGraphic = true;
-            scrollRect.viewport = vpRt;
+            scrollRect.viewport = viewportRect;
 
             GameObject content = CreateRectObject("Content", viewport.transform);
             listContent = content.GetComponent<RectTransform>();
@@ -450,7 +513,7 @@ namespace RaftUpdater
             Button actionBtn = CreateButton(row.transform, btnText, btnColor, Vector2.zero, new Vector2(114f, 38f), delegate
             {
                 runner.TriggerInstallOrUpdate(captured);
-            });
+            }, false);
             actionBtn.interactable = interactable;
             RectTransform brt = actionBtn.GetComponent<RectTransform>();
             brt.anchorMin = new Vector2(1f, 0.5f);
@@ -501,10 +564,11 @@ namespace RaftUpdater
             t.color = color;
             t.horizontalOverflow = HorizontalWrapMode.Wrap;
             t.verticalOverflow = VerticalWrapMode.Truncate;
+            t.raycastTarget = false;
             return t;
         }
 
-        private Button CreateButton(Transform parent, string label, Color normalColor, Vector2 pos, Vector2 size, Action onClick)
+        private Button CreateButton(Transform parent, string label, Color normalColor, Vector2 pos, Vector2 size, Action onClick, bool isStatic = true)
         {
             GameObject go = CreateRectObject("Btn_" + label, parent);
             RectTransform rt = go.GetComponent<RectTransform>();
@@ -513,6 +577,7 @@ namespace RaftUpdater
 
             Image img = go.AddComponent<Image>();
             img.color = normalColor;
+            img.raycastTarget = false;
 
             Button btn = go.AddComponent<Button>();
             btn.targetGraphic = img;
@@ -525,10 +590,16 @@ namespace RaftUpdater
 
             if (onClick != null)
             {
-                btn.onClick.AddListener(delegate
+                var target = new ClickTarget
                 {
-                    onClick();
-                });
+                    Button = btn,
+                    Rect = rt,
+                    OnClick = onClick
+                };
+                if (isStatic)
+                    staticButtons.Add(target);
+                else
+                    rowButtons.Add(target);
             }
 
             Text txt = CreateText("Label", go.transform, label, 14, FontStyle.Bold, TextAnchor.MiddleCenter, Color.white);

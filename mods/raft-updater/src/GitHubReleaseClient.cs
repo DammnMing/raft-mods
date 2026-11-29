@@ -5,35 +5,9 @@ using UnityEngine;
 namespace RaftUpdater
 {
     [Serializable]
-    internal sealed class GitHubReleaseListWrapper
-    {
-        public GitHubReleaseDto[] items = null;
-    }
-
-    [Serializable]
-    internal sealed class GitHubReleaseDto
-    {
-        public string tag_name = null;
-        public string name = null;
-        public bool draft = false;
-        public bool prerelease = false;
-        public string published_at = null;
-        public string body = null;
-        public GitHubAssetDto[] assets = null;
-    }
-
-    [Serializable]
-    internal sealed class GitHubAssetDto
-    {
-        public string name = null;
-        public long size = 0;
-        public string browser_download_url = null;
-    }
-
-    [Serializable]
     internal sealed class RmlPermanentListDto
     {
-        public string[] list;
+        public string[] list = null;
     }
 
     internal sealed class RemoteModRelease
@@ -77,33 +51,40 @@ namespace RaftUpdater
             if (string.IsNullOrWhiteSpace(jsonArrayText))
                 return results;
 
-            string trimmed = jsonArrayText.Trim();
-            if (!trimmed.StartsWith("["))
+            List<object> arr = MiniJson.Parse(jsonArrayText) as List<object>;
+            if (arr == null)
                 return results;
 
-            GitHubReleaseListWrapper wrapper = JsonUtility.FromJson<GitHubReleaseListWrapper>("{\"items\":" + trimmed + "}");
-            if (wrapper == null || wrapper.items == null)
-                return results;
-
-            for (int i = 0; i < wrapper.items.Length; i++)
+            for (int i = 0; i < arr.Count; i++)
             {
-                GitHubReleaseDto rel = wrapper.items[i];
-                if (rel == null || rel.draft)
-                    continue;
-                if (!includePrereleases && rel.prerelease)
+                Dictionary<string, object> rel = arr[i] as Dictionary<string, object>;
+                if (rel == null)
                     continue;
 
+                if (GetBool(rel, "draft"))
+                    continue;
+                if (!includePrereleases && GetBool(rel, "prerelease"))
+                    continue;
+
+                string tagName = GetString(rel, "tag_name");
                 string slug;
                 string version;
-                if (!SemVerComparer.TryParseTag(rel.tag_name, out slug, out version))
+                if (!SemVerComparer.TryParseTag(tagName, out slug, out version))
                     continue;
 
-                GitHubAssetDto rmodAsset = FindRmodAsset(rel.assets);
+                Dictionary<string, object> rmodAsset = FindRmodAsset(rel);
                 if (rmodAsset == null)
                     continue;
 
-                string displayName = ExtractDisplayName(rel.name, slug);
-                string fixedFile = SemVerComparer.DeriveFixedFileName(rmodAsset.name, slug);
+                string assetName = GetString(rmodAsset, "name");
+                string downloadUrl = GetString(rmodAsset, "browser_download_url");
+                long assetSize = GetLong(rmodAsset, "size");
+                string releaseName = GetString(rel, "name");
+                string publishedAt = GetString(rel, "published_at");
+                string body = GetString(rel, "body");
+
+                string displayName = ExtractDisplayName(releaseName, slug);
+                string fixedFile = SemVerComparer.DeriveFixedFileName(assetName, slug);
 
                 results.Add(new RemoteModRelease
                 {
@@ -111,12 +92,12 @@ namespace RaftUpdater
                     Slug = slug,
                     Version = version,
                     DisplayName = displayName,
-                    AssetName = rmodAsset.name,
+                    AssetName = assetName,
                     FixedFileName = fixedFile,
-                    DownloadUrl = rmodAsset.browser_download_url,
-                    AssetSize = rmodAsset.size,
-                    PublishedAt = rel.published_at ?? "",
-                    Summary = CleanSummary(rel.body),
+                    DownloadUrl = downloadUrl,
+                    AssetSize = assetSize,
+                    PublishedAt = publishedAt,
+                    Summary = CleanSummary(body),
                 });
             }
 
@@ -169,20 +150,57 @@ namespace RaftUpdater
             }
         }
 
-        private static GitHubAssetDto FindRmodAsset(GitHubAssetDto[] assets)
+        private static Dictionary<string, object> FindRmodAsset(Dictionary<string, object> rel)
         {
+            object rawAssets;
+            if (!rel.TryGetValue("assets", out rawAssets))
+                return null;
+            List<object> assets = rawAssets as List<object>;
             if (assets == null)
                 return null;
-            for (int i = 0; i < assets.Length; i++)
+
+            for (int i = 0; i < assets.Count; i++)
             {
-                GitHubAssetDto a = assets[i];
-                if (a != null && !string.IsNullOrEmpty(a.name) && !string.IsNullOrEmpty(a.browser_download_url))
+                Dictionary<string, object> a = assets[i] as Dictionary<string, object>;
+                if (a == null)
+                    continue;
+                string name = GetString(a, "name");
+                string url = GetString(a, "browser_download_url");
+                if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(url))
                 {
-                    if (a.name.EndsWith(".rmod", StringComparison.OrdinalIgnoreCase))
+                    if (name.EndsWith(".rmod", StringComparison.OrdinalIgnoreCase))
                         return a;
                 }
             }
             return null;
+        }
+
+        private static string GetString(Dictionary<string, object> obj, string key)
+        {
+            object val;
+            if (obj != null && obj.TryGetValue(key, out val) && val != null)
+                return val as string ?? val.ToString();
+            return "";
+        }
+
+        private static bool GetBool(Dictionary<string, object> obj, string key)
+        {
+            object val;
+            if (obj != null && obj.TryGetValue(key, out val) && val is bool)
+                return (bool)val;
+            return false;
+        }
+
+        private static long GetLong(Dictionary<string, object> obj, string key)
+        {
+            object val;
+            if (obj == null || !obj.TryGetValue(key, out val) || val == null)
+                return 0L;
+            if (val is long)
+                return (long)val;
+            if (val is double)
+                return (long)(double)val;
+            return 0L;
         }
 
         private static string ExtractDisplayName(string releaseName, string slug)

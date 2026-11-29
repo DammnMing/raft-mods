@@ -1,5 +1,11 @@
 # 更新日志（CHANGELOG）
 
+## 0.1.1 - 2026-11-29
+
+- 修复：为 `UnityWebRequest` 挂载自定义 `CertificateHandler`，解决旧版 Unity TLS 根证书校验失败（`Curl error 35`）导致拉取仓库列表为空的问题
+- 修复：新增零依赖 `MiniJson` 解析 GitHub Releases 响应数组，替代 `JsonUtility` 以完整支持嵌套字段与对象数组
+- 修复：采用基于 `RectTransformUtility.RectangleContainsScreenPoint` 的手动点击与滚轮分发，解决商店面板按钮（含「关闭」）点击无响应问题
+
 ## 0.1.0 - 2026-11-29
 
 - 新增：对接 GitHub Releases（默认 `DammnMing/raft-mods`）的自动检查与静默原地更新，保留固定 `.rmod` 文件名与 RML 自启清单

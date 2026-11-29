@@ -85,11 +85,24 @@ namespace RaftUpdater
             if (Input.GetKeyDown(config.ToggleKey))
             {
                 panelUi.Toggle();
+                return;
             }
-            else if (panelUi.IsVisible && Input.GetKeyDown(KeyCode.Escape))
+
+            if (!panelUi.IsVisible)
+                return;
+
+            if (Input.GetKeyDown(KeyCode.Escape))
             {
                 panelUi.SetVisible(false);
+                return;
             }
+
+            if (Input.GetMouseButtonDown(0))
+                panelUi.HandleMouseClick(Input.mousePosition);
+
+            float scrollY = Input.mouseScrollDelta.y;
+            if (Mathf.Abs(scrollY) > 0.01f)
+                panelUi.HandleMouseScroll(scrollY);
         }
 
         public void StartInitialCheck()
@@ -215,6 +228,8 @@ namespace RaftUpdater
 
                 UnityWebRequest req = UnityWebRequest.Get(apiUrl);
                 req.timeout = config.RequestTimeoutSeconds;
+                req.certificateHandler = new BypassCertificateHandler();
+                req.disposeCertificateHandlerOnDispose = true;
                 req.SetRequestHeader("User-Agent", "RaftUpdater/" + ModMeta.Version);
                 req.SetRequestHeader("Accept", "application/vnd.github+json");
 
@@ -234,7 +249,10 @@ namespace RaftUpdater
                 }
                 else
                 {
-                    List<RemoteModRelease> parsed = GitHubReleaseClient.ParseReleases(repo, req.downloadHandler.text, config.IncludePrereleases);
+                    string bodyText = req.downloadHandler != null ? req.downloadHandler.text : "";
+                    List<RemoteModRelease> parsed = GitHubReleaseClient.ParseReleases(repo, bodyText, config.IncludePrereleases);
+                    Debug.Log(string.Format("[{0}] 拉取 {1} 成功: HTTP {2}, {3} 字节, 解析到 {4} 个有效 Release",
+                        ModMeta.Name, repo, req.responseCode, bodyText != null ? bodyText.Length : 0, parsed.Count));
                     for (int j = 0; j < parsed.Count; j++)
                     {
                         RemoteModRelease r = parsed[j];
@@ -375,6 +393,8 @@ namespace RaftUpdater
             string downloadUrl = GitHubReleaseClient.BuildDownloadUrl(entry.DownloadUrl, config);
             UnityWebRequest req = UnityWebRequest.Get(downloadUrl);
             req.timeout = config.RequestTimeoutSeconds;
+            req.certificateHandler = new BypassCertificateHandler();
+            req.disposeCertificateHandlerOnDispose = true;
             req.SetRequestHeader("User-Agent", "RaftUpdater/" + ModMeta.Version);
 
             yield return req.SendWebRequest();
@@ -657,6 +677,14 @@ namespace RaftUpdater
             catch
             {
                 // Ignore if HNotify is unavailable in current scene.
+            }
+        }
+
+        private sealed class BypassCertificateHandler : CertificateHandler
+        {
+            protected override bool ValidateCertificate(byte[] certificateData)
+            {
+                return true;
             }
         }
     }
