@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.8, 2026-11-29
+
+### Added
+- **Durability remaining uses (`HUD.DurabilityDisplay`):** shows the real remaining uses in the slot corner (held item or low durability by default, optional always-on; 2x/3x tiers folded in; batteries as a percentage). The vanilla durability bar is untouched.
+- **Low oxygen alert (`HUD.LowOxygenAlert`):** pulsing red screen edges below 30% oxygen (faster and stronger below 15%) plus two embedded Chinese voice warnings with a retro radio filter, with separate vignette/voice toggles and volume.
+
+### Changed
+- **Hunger & thirst bar colors:** continuous gradient (solid green above 75%, then green to yellow to orange to red down to 10%); the recovery preview bar is colored by its target level.
+
 ## 0.1.7, 2026-11-29
 
 ### Added
@@ -45,6 +54,15 @@
 - **HUD & i18n performance:** cached CJK font checks in `Locale.EnsureCjkFont`, added dirty-checking in `HudText` to avoid redundant UGUI rebuilds, and pooled/cached `PlayerMarkers` labels with threshold-gated `RectTransform` updates for zero per-frame allocations when steady.
 
 ### Unreleased
+
+## 0.1.8, 2026-11-29
+
+### Added
+- **Durability remaining uses (`HUD.DurabilityDisplay`):** shows the real remaining uses in the slot corner (held item or low durability by default, optional always-on; 2x/3x tiers folded in; batteries as a percentage). The vanilla durability bar is untouched.
+- **Low oxygen alert (`HUD.LowOxygenAlert`):** pulsing red screen edges below 30% oxygen (faster and stronger below 15%) plus two embedded Chinese voice warnings with a retro radio filter, with separate vignette/voice toggles and volume.
+
+### Changed
+- **Hunger & thirst bar colors:** continuous gradient (solid green above 75%, then green to yellow to orange to red down to 10%); the recovery preview bar is colored by its target level.
 
 ## 0.1.7, 2026-11-29
 

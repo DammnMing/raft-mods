@@ -84,6 +84,16 @@ namespace RaftQoL.Core.Locales
 
             { "feature.StatusBarColors.name", "饥饿与口渴条变色" },
 
+            { "feature.DurabilityDisplay.name", "耐久剩余次数显示" },
+            { "setting.HUD.DurabilityDisplay.Display mode", "显示模式" },
+            { "enum.DurabilityDisplayMode.Smart", "仅手持或低耐久" },
+            { "enum.DurabilityDisplayMode.Always", "常驻显示" },
+
+            { "feature.LowOxygenAlert.name", "低氧警示与语音提醒" },
+            { "setting.HUD.LowOxygenAlert.Red edge vignette", "低氧边缘红光闪烁" },
+            { "setting.HUD.LowOxygenAlert.Voice warning", "低氧语音提醒" },
+            { "setting.HUD.LowOxygenAlert.Voice volume", "语音音量" },
+
             // Inventory
             { "feature.KeepInventory.name", "死亡保留物品" },
             { "setting.Inventory.KeepInventory.Keep", "保留模式" },

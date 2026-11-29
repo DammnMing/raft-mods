@@ -29,6 +29,22 @@ namespace RaftQoL.Features.Items
 
         private static Durability instance;
 
+        // Raised when a scaled-down loss was absorbed (the game's own counter did not change), so UI can refresh.
+        internal static event System.Action<ItemInstance> ItemUsed;
+
+        // Real remaining uses, folding in the 2x/3x tier and the pending carry counter.
+        internal static int GetEffectiveRemainingUses(ItemInstance item, bool isEquipmentSlot)
+        {
+            if (item == null) return 0;
+            var self = instance;
+            if (self == null) return item.Uses;
+            int mult = Multiplier(isEquipmentSlot ? self.equipmentTier.Value : self.toolTier.Value);
+            if (mult <= 1) return item.Uses;
+            int rem;
+            self.carry.TryGetValue(item, out rem);
+            return Mathf.Max(0, item.Uses * mult - rem);
+        }
+
         private static readonly FieldInfo CollectedItemsField = typeof(ItemCollector).GetField(
             "collectedItems", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
@@ -150,9 +166,14 @@ namespace RaftQoL.Features.Items
                 if (mult <= 1) return true;
 
                 int loss = -amountOfUsesToAdd;
-                int actual = self.ScaleLoss(__instance.itemInstance, loss, mult);
+                var equipItem = __instance.itemInstance;
+                int actual = self.ScaleLoss(equipItem, loss, mult);
                 if (actual <= 0)
+                {
+                    var handler = ItemUsed;
+                    if (handler != null) handler(equipItem);
                     return false;
+                }
 
                 amountOfUsesToAdd = -actual;
                 return true;
@@ -224,6 +245,8 @@ namespace RaftQoL.Features.Items
                 int actual = self.ScaleLoss(item, durabilityStacksToRemove, mult);
                 if (actual <= 0)
                 {
+                    var handler = ItemUsed;
+                    if (handler != null) handler(item);
                     __result = true;
                     return false;
                 }

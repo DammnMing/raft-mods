@@ -13,7 +13,7 @@ namespace RaftQoL.Features.Hud
         public override string Id => "StatusBarColors";
         public override string Module => "HUD";
         public override string Name => "Hunger & thirst bar colors";
-        public override string Description => "Color hunger and thirst bars by remaining level (green / yellow / orange / red) with highlighted bonus bars.";
+        public override string Description => "Smoothly color hunger and thirst bars by remaining level (green to yellow/orange/red) with target-colored recovery preview and highlighted bonus bars.";
         public override bool InVanillaPlus => true;
 
         private static readonly Color HealthyColor = new Color(0.32f, 0.82f, 0.42f, 1f);
@@ -79,9 +79,13 @@ namespace RaftQoL.Features.Hud
         private void ApplyNormalBar(UISlider_Stat slider, Stat_Consumable stat)
         {
             if (slider == null || stat == null) return;
-            float ratio = stat.Max > 0f ? Mathf.Clamp01(stat.Value / stat.Max) : 1f;
-            Color target = PickTierColor(ratio);
-            SetSliderColor(slider, target);
+            float currentRatio = Mathf.Clamp01(stat.NormalValue);
+            Color currentColor = EvaluateGradient(currentRatio);
+            ApplyImageRgb(slider.sliderFill, currentColor);
+
+            float targetRatio = stat.statTarget != null ? Mathf.Clamp01(stat.statTarget.NormalValue) : currentRatio;
+            Color targetColor = EvaluateGradient(targetRatio);
+            ApplyImageRgb(slider.targetSliderFill, targetColor);
         }
 
         private void ApplyFixedBar(UISlider_Stat slider, Color color)
@@ -90,11 +94,12 @@ namespace RaftQoL.Features.Hud
             SetSliderColor(slider, color);
         }
 
-        private static Color PickTierColor(float ratio)
+        private static Color EvaluateGradient(float ratio)
         {
-            if (ratio > 0.60f) return HealthyColor;
-            if (ratio > 0.30f) return CautionColor;
-            if (ratio > 0.15f) return LowColor;
+            if (ratio >= 0.75f) return HealthyColor;
+            if (ratio >= 0.45f) return Color.Lerp(CautionColor, HealthyColor, (ratio - 0.45f) / 0.30f);
+            if (ratio >= 0.25f) return Color.Lerp(LowColor, CautionColor, (ratio - 0.25f) / 0.20f);
+            if (ratio >= 0.10f) return Color.Lerp(CriticalColor, LowColor, (ratio - 0.10f) / 0.15f);
             return CriticalColor;
         }
 

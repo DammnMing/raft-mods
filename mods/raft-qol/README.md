@@ -14,11 +14,11 @@
 > - 新增「饥饿与口渴消耗减缓」功能（支持默认 1x / 减缓 1.5 倍 / 减缓 2 倍，含额外加成条）。
 > - 优化联机体验：解锁客机使用附近箱子快捷制作/建造/G键快速堆叠/箱子补货，并支持同款 mod 客机自动同步房主玩法与平衡配置（离开房间自动还原本地配置）。
 > - 优化设置菜单与品牌标识：按使用频率重新排列功能分类并支持点击折叠/展开（默认全折叠），更名为 `Raft QoL Plus (更好的体验)` 并移除原版 `updateUrl` 防误更新。
-> - 新增「饥饿与口渴条变色」HUD 优化（绿/黄/橙/红四档状态色 + 加成条高亮），并解耦移除原罗盘与队友标点（交由独立地图 Mod 统一承担）。
+> - 新增「饥饿与口渴条变色」HUD 优化（平滑渐变状态色 + 吃喝回复预告色 + 加成条高亮；新增「耐久剩余次数显示」与「低氧警示与语音提醒」），并解耦移除原罗盘与队友标点（交由独立地图 Mod 统一承担）。
 
 A fan-made quality-of-life mod for [Raft](https://store.steampowered.com/app/648800/Raft/). It makes everyday survival less tedious and leaves the game's balance and feel alone. Every feature can be switched on or off.
 
-> **Status: 0.1.7 beta.** Tested in single-player and when hosting. Playing together with other players has not been tested yet; see [Known limitations](#known-limitations).
+> **Status: 0.1.8 beta.** Tested in single-player and when hosting. Playing together with other players has not been tested yet; see [Known limitations](#known-limitations).
 
 ## Requirements
 - Raft 1.1 (Steam). Developed against build 22312909. A game update can break the mod until it is patched.
@@ -61,7 +61,9 @@ Use one loader at a time: RML's launcher removes BepInEx's `winhttp.dll` and `do
 | Steering wheel recenter | A released wheel turns back to straight; lock it with a key | Vanilla+ | U | Host |
 | Look-at info | Tank levels, battery charge, fuel, cooking time left and chest fill under the crosshair | Vanilla+ | | Anyone |
 | Item details | Food, water, durability and cooking result in item descriptions | Vanilla+ | | Anyone |
-| Hunger & thirst bar colors | Color hunger and thirst bars by remaining level (green / yellow / orange / red) with highlighted bonus bars | Vanilla+ | | Anyone |
+| Hunger & thirst bar colors | Smoothly color hunger and thirst bars by remaining level, with target-colored recovery preview and highlighted bonus bars | Vanilla+ | | Anyone |
+| Durability remaining uses | Show real remaining uses on durable items (held or low durability by default; batteries as %) | Vanilla+ | | Anyone |
+| Low oxygen alert | Pulsing red screen edges plus voice warnings at 30% and 15% oxygen | Vanilla+ | | Anyone |
 | Smarter inventory | Picked-up materials go to the backpack before the hotbar; the item in your hand is refilled when it runs out or breaks (from nearby chests too when you host) | Relaxed | | Anyone |
 | Keep inventory on death | Keep everything, or keep the hotbar and equipment | Relaxed | | Anyone |
 | Full refund | Removing built blocks gives back all materials (adjustable), foundation armor included | Relaxed | | Anyone |
