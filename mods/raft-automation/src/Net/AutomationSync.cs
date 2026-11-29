@@ -156,6 +156,14 @@ namespace RaftAutomation.Net
                     deserialize,
                     prefix: new HarmonyMethod(typeof(AutomationSync), "DeserializePrefix"));
             }
+
+            MethodInfo handleMsg = AccessTools.Method(typeof(Raft_Network), "HandleMessage", new Type[] { typeof(Message), typeof(Network_UserId) });
+            if (handleMsg != null)
+            {
+                harmony.Patch(
+                    handleMsg,
+                    prefix: new HarmonyMethod(typeof(AutomationSync), "HandleMessagePrefix"));
+            }
         }
 
         internal void ResetSession()
@@ -298,31 +306,41 @@ namespace RaftAutomation.Net
 
             try
             {
-                AutomationSyncMessage msg = AutomationSyncMessage.DeserializeBytes(bytes);
-                if (instance != null)
-                    instance.HandleIncoming(msg);
+                __result = AutomationSyncMessage.DeserializeBytes(bytes);
             }
             catch (Exception ex)
             {
                 Debug.LogWarning("[" + ModMeta.Name + "] 解析同步消息失败: " + ex.Message);
+                __result = null;
             }
 
-            __result = null;
             return false;
         }
 
-        private void HandleIncoming(AutomationSyncMessage msg)
+        private static bool HandleMessagePrefix(Message message, Network_UserId remoteID)
+        {
+            AutomationSyncMessage syncMsg = message as AutomationSyncMessage;
+            if (syncMsg == null || instance == null) return true;
+
+            instance.HandleIncoming(syncMsg, remoteID);
+            return false;
+        }
+
+        private void HandleIncoming(AutomationSyncMessage msg, Network_UserId sender)
         {
             if (msg == null) return;
+            if (sender.IsValid())
+                knownPeers.Add(sender.Id);
 
             if (msg.Kind == SyncKind.Hello)
             {
                 if (!Raft_Network.IsHost) return;
                 Raft_Network network = ComponentManager<Raft_Network>.Value;
-                if (network == null || network.remoteUsers == null) return;
-                foreach (KeyValuePair<Network_UserId, Network_Player> pair in network.remoteUsers)
-                    knownPeers.Add(pair.Key.Id);
-                BroadcastFullState();
+                if (network == null) return;
+                if (sender.IsValid())
+                    SendToPeer(network, sender, BuildFullStateMessage());
+                else
+                    BroadcastFullState();
             }
             else if (msg.Kind == SyncKind.FullState)
             {
