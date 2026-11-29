@@ -1,0 +1,11 @@
+{
+  "name": "Raft Telemetry",
+  "author": "DammnMing",
+  "description": "【木筏性能监测】轻量级开发者运行态与性能监测模组：监测 FPS/帧耗时/GC/联机与模组状态，支持异步 JSONL 落盘与本机只读网页看板。Lightweight telemetry mod for Raft.",
+  "version": "0.1.1",
+  "license": "GPL-3.0",
+  "slug": "raft-telemetry",
+  "updateUrl": "",
+  "requiredByAllPlayers": false,
+  "isModPermanent": false
+}

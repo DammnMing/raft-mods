@@ -1,0 +1,28 @@
+# 开源许可与非商用声明 / License Notice
+
+本仓库（`DammnMing/raft-mods`）采用**分层许可**：
+
+1. **原创模组与文档（默认适用）**：
+   除下述第 2 条单独说明的目录外，本仓库中的全部原创模组（包括 `mods/raft-atlas`、`mods/raft-telemetry` 及后续新增原创模组）与 `docs/` 文档，均采用 **知识共享署名-非商业性使用-相同方式共享 4.0 国际许可协议（CC BY-NC-SA 4.0）**：
+   - **允许**：个人免费下载、游玩、学习、修改及在相同协议下非商业分享（需保留原作者署名 `DammnMing`）。
+   - **禁止**：任何形式的商业用途（包括但不限于直接售卖、付费整合包、付费代装打包、商业分发等）。
+
+2. **二次开发模组（`mods/raft-qol`）**：
+   `mods/raft-qol` 基于 `red-socket/raft-qol` 进行二次开发，依据上游开源协议要求，该目录整体继续沿用 **GNU General Public License v3.0 (GPLv3)**，详见 [mods/raft-qol/LICENSE](mods/raft-qol/LICENSE)。
+
+---
+
+# Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+
+Unless explicitly stated otherwise (specifically `mods/raft-qol`, which remains licensed under GNU GPL v3.0 in `mods/raft-qol/LICENSE`), all original mods, assets, and documentation in this repository are licensed under the **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International Public License (CC BY-NC-SA 4.0)**.
+
+You are free to:
+- **Share** — copy and redistribute the material in any medium or format
+- **Adapt** — remix, transform, and build upon the material
+
+Under the following terms:
+- **Attribution** — You must give appropriate credit, provide a link to the license, and indicate if changes were made.
+- **NonCommercial** — You may not use the material for commercial purposes.
+- **ShareAlike** — If you remix, transform, or build upon the material, you must distribute your contributions under the same license as the original.
+
+Full legal code: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.txt

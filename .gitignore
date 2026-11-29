@@ -1,0 +1,19 @@
+# 构建产物与中间文件
+bin/
+obj/
+releases/
+*.rmod
+.vs/
+*.user
+*.suo
+*.cache
+
+# 临时素材与工程草稿
+*.blend
+*.blend1
+
+# 本地规划与私有辅助文件
+CLAUDE.md
+.claude/
+/notes/
+research-data/

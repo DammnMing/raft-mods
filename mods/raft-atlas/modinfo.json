@@ -1,0 +1,12 @@
+{
+  "name": "Raft Atlas (航海图志)",
+  "author": "DammnMing",
+  "description": "航海图志（Raft Atlas）— 探索迷雾2D航海海图、顶部吃鸡/帕鲁风格滚动方位条、剧情岛防剧透剪影与介绍卡片、队友实时定位、右键可命名标记及联机共享同步（按 M 开关大地图）。\n2D nautical fog-of-war exploration map (press M), top rolling compass bar, spoiler-free story island silhouettes with info cards, teammate tracking, and multiplayer shared waypoints.",
+  "version": "0.1.2",
+  "license": "GPL-3.0",
+  "slug": "raft-atlas",
+  "requiredByAllPlayers": false,
+  "isModPermanent": false,
+  "icon": "icon.png",
+  "banner": "banner.png"
+}
