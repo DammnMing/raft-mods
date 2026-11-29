@@ -46,7 +46,9 @@ namespace RaftUpdater
         {
             BuildUi();
             runner.OnCatalogChanged += RefreshView;
-            SetVisible(false);
+            isVisible = false;
+            if (panelRoot != null)
+                panelRoot.SetActive(false);
         }
 
         public void Toggle()

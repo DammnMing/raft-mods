@@ -1,5 +1,9 @@
 # 更新日志（CHANGELOG）
 
+## 0.1.2 - 2026-11-29
+
+- 修复：解决 `UpdaterPanelUi.Initialize()` 初始隐藏被早退拦截导致首次启动游戏时商店面板自动弹出且无法交互的 Bug
+
 ## 0.1.1 - 2026-11-29
 
 - 修复：为 `UnityWebRequest` 挂载自定义 `CertificateHandler`，解决旧版 Unity TLS 根证书校验失败（`Curl error 35`）导致拉取仓库列表为空的问题
