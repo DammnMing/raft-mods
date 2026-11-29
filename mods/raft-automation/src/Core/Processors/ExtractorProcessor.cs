@@ -71,16 +71,14 @@ namespace RaftAutomation.Core.Processors
             if (!ChestHelper.TryAddToTargets(chests, config.AllowPrimaryChestFallback, extractor.itemTypeOnHarvest, harvestAmt))
                 return;
 
-            extractor.HarvestOutput(null);
-            if (extractor.network != null && extractor.ObjectIndex != 0)
+            Network_Player hostPlayer = extractor.network != null ? extractor.network.GetLocalPlayer() : null;
+            if (extractor.outputTank != null)
             {
-                Message_NetworkBehaviour_ID_SteamID msg = new Message_NetworkBehaviour_ID_SteamID(
-                    Messages.ExtractorHarvestOutput,
-                    extractor.network.NetworkIDManager,
-                    extractor.ObjectIndex,
-                    default(Network_UserId));
-                extractor.network.RPC(msg, Target.Other, EP2PSend.k_EP2PSendReliable, NetworkChannel.Channel_Game);
+                extractor.outputTank.SetTankAmount(0f);
+                extractor.outputTank.SendTankSetValueMessage(hostPlayer);
             }
+            if (extractor.fillContainer_processedResourceTank != null)
+                extractor.fillContainer_processedResourceTank.SetNormalizedValue(0f, false);
         }
 
         private static void TryFeedTank(
@@ -129,7 +127,10 @@ namespace RaftAutomation.Core.Processors
                 if (!ChestHelper.TryTakeItem(sourceChest, chosenItem, 1, config.ReserveCount))
                     break;
 
-                tank.ModifyTankRPC(fuelValue, null);
+                tank.SetTankAmount(tank.CurrentTankAmount + fuelValue);
+                Raft_Network net = ComponentManager<Raft_Network>.Value;
+                Network_Player hostPlayer = net != null ? net.GetLocalPlayer() : null;
+                tank.SendTankSetValueMessage(hostPlayer);
             }
         }
 

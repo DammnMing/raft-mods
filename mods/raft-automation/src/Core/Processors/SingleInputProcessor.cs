@@ -17,6 +17,8 @@ namespace RaftAutomation.Core.Processors
 
             Storage_Small primaryChest = chests[0];
             Raft_Network network = standNet.network;
+            Network_Player hostPlayer = network != null ? network.GetLocalPlayer() : null;
+            Network_UserId hostId = hostPlayer != null ? hostPlayer.steamID : default(Network_UserId);
 
             // 1. 优先回收已完成的成品
             CookingSlot[] slots = stand.cookingSlots;
@@ -38,13 +40,13 @@ namespace RaftAutomation.Core.Processors
                     if (!ChestHelper.TryAddToTargets(chests, config.AllowPrimaryChestFallback, resultItem, resultAmount))
                         continue;
 
-                    stand.CollectItem(slot, null);
+                    slot.ResetSlot();
                     if (network != null)
                     {
                         Message_CookingStand_Collect msg = new Message_CookingStand_Collect(
                             Messages.CookingStand_CollectItem,
                             network.NetworkIDManager,
-                            default(Network_UserId),
+                            hostId,
                             stand,
                             slot);
                         network.RPC(msg, Target.Other, EP2PSend.k_EP2PSendReliable, NetworkChannel.Channel_Game);
@@ -86,19 +88,19 @@ namespace RaftAutomation.Core.Processors
                     break;
 
                 CookingSlot[] targetSlots = stand.GetCookingSlotsForItem(rawItem);
-                if (targetSlots == null || targetSlots.Length == 0)
+                if (targetSlots == null || targetSlots.Length == 0 || targetSlots[0] == null)
                     break;
 
                 if (!ChestHelper.TryTakeItem(sourceChest, rawItem, 1, config.ReserveCount))
                     break;
 
-                stand.InsertItem(rawItem, targetSlots, null);
+                targetSlots[0].StartCooking(rawItem, targetSlots);
                 if (network != null)
                 {
                     Message_CookingStand_Insert msg = new Message_CookingStand_Insert(
                         Messages.CookingStand_InsertItem,
                         network.NetworkIDManager,
-                        default(Network_UserId),
+                        hostId,
                         stand,
                         rawItem,
                         targetSlots);
@@ -115,13 +117,13 @@ namespace RaftAutomation.Core.Processors
                     int taken = ChestHelper.TryTakeFromChests(chests, stand.fuel.fuelItem, needed, config.ReserveCount);
                     if (taken > 0)
                     {
-                        stand.IncrementFuel(taken, null);
+                        stand.fuel.AddFuel(taken);
                         if (network != null)
                         {
                             Message_CookingStand_IncrementFuel msg = new Message_CookingStand_IncrementFuel(
                                 Messages.CookingStand_IncrementFuel,
                                 network.NetworkIDManager,
-                                default(Network_UserId),
+                                hostId,
                                 stand,
                                 taken);
                             network.RPC(msg, Target.Other, EP2PSend.k_EP2PSendReliable, NetworkChannel.Channel_Game);

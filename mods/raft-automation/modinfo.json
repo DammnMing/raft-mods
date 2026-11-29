@@ -1,5 +1,6 @@
 {
   "name": "Raft Automation (木筏自动化)",
+  "slug": "raft-automation",
   "author": "DammnMing",
   "description": "熔炉、烤炉、烹饪锅、榨汁机、生物燃料精炼机与回收机自动从最近箱子取料、按需添木板燃料、回收成品（默认保留 1 个原料，支持 Shift+右键单机开关与配方高亮绑定、箱子关联提示与联机同步）。",
   "version": "0.1.0",

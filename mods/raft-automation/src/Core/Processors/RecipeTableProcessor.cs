@@ -22,6 +22,8 @@ namespace RaftAutomation.Core.Processors
 
             Raft_Network network = table.network;
             uint netIndex = table.ObjectIndex;
+            Network_Player hostPlayer = network != null ? network.GetLocalPlayer() : null;
+            Network_UserId hostId = hostPlayer != null ? hostPlayer.steamID : default(Network_UserId);
 
             // 1. 若有做好的成品，从半径内箱子拿空碗/空杯盛出并放回最近箱子
             int collectGuard = 0;
@@ -46,7 +48,14 @@ namespace RaftAutomation.Core.Processors
 
                 // 此时必定能放入成品
                 ChestHelper.TryAddItem(destChest, resultItem, 1);
-                table.PickupFood(null);
+                if (table.finishedPortions > 0)
+                    table.finishedPortions--;
+                if (table.finishedPortions == 0)
+                {
+                    table.CurrentRecipe = null;
+                    if (table.finishedModel != null) table.finishedModel.SetActive(false);
+                    if (table.gooModel != null) table.gooModel.SetActive(false);
+                }
 
                 if (network != null && netIndex != 0)
                 {
@@ -54,7 +63,7 @@ namespace RaftAutomation.Core.Processors
                         Messages.CookingPot_PickupFood,
                         network.NetworkIDManager,
                         netIndex,
-                        default(Network_UserId));
+                        hostId);
                     network.RPC(msg, Target.Other, EP2PSend.k_EP2PSendReliable, NetworkChannel.Channel_Game);
                 }
             }
@@ -102,7 +111,7 @@ namespace RaftAutomation.Core.Processors
                         Messages.CookingPot_Insert,
                         network.NetworkIDManager,
                         netIndex,
-                        default(Network_UserId),
+                        hostId,
                         slot.Index,
                         inst);
                     network.RPC(msg, Target.Other, EP2PSend.k_EP2PSendReliable, NetworkChannel.Channel_Game);
@@ -222,18 +231,17 @@ namespace RaftAutomation.Core.Processors
             int taken = ChestHelper.TryTakeFromChests(chests, fuel.fuelItem, needed, config.ReserveCount);
             if (taken <= 0) return;
 
-            if (pot.fuelInsertion != null)
-                pot.fuelInsertion.AddFuel(null, taken);
-            else
-                fuel.AddFuel(taken);
+            fuel.AddFuel(taken);
 
             if (pot.network != null && pot.ObjectIndex != 0)
             {
+                Network_Player hostPlayer = pot.network.GetLocalPlayer();
+                Network_UserId hostId = hostPlayer != null ? hostPlayer.steamID : default(Network_UserId);
                 Message_Fuel msg = new Message_Fuel(
                     Messages.Fuel_Increment,
                     pot.network.NetworkIDManager,
                     pot.ObjectIndex,
-                    default(Network_UserId),
+                    hostId,
                     taken);
                 pot.network.RPC(msg, Target.Other, EP2PSend.k_EP2PSendReliable, NetworkChannel.Channel_Game);
             }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using RaftAutomation.Core.Processors;
 using UnityEngine;
@@ -12,6 +13,7 @@ namespace RaftAutomation.Core
         private readonly List<Storage_Small> chestBuffer = new List<Storage_Small>();
 
         private float nextRunTime;
+        private float nextErrorLogTime;
 
         public AutomationRunner(AutomationConfig config, WorldStateStore store, MachineRegistry registry)
         {
@@ -55,7 +57,10 @@ namespace RaftAutomation.Core
 
                 ChestHelper.GetCandidateChests(stand.transform.position, radius, chestBuffer);
                 if (chestBuffer.Count > 0)
-                    SingleInputProcessor.Process(stand, net, config, chestBuffer);
+                {
+                    try { SingleInputProcessor.Process(stand, net, config, chestBuffer); }
+                    catch (Exception ex) { LogThrottled("SingleInput", ex); }
+                }
             }
 
             // 2. 烹饪锅与榨汁机（必须已绑定配方且处于开启状态）
@@ -78,7 +83,10 @@ namespace RaftAutomation.Core
 
                 ChestHelper.GetCandidateChests(table.transform.position, radius, chestBuffer);
                 if (chestBuffer.Count > 0)
-                    RecipeTableProcessor.Process(table, recipe, config, chestBuffer);
+                {
+                    try { RecipeTableProcessor.Process(table, recipe, config, chestBuffer); }
+                    catch (Exception ex) { LogThrottled("RecipeTable", ex); }
+                }
             }
 
             // 3. 生物燃料精炼机
@@ -92,7 +100,10 @@ namespace RaftAutomation.Core
 
                 ChestHelper.GetCandidateChests(bio.transform.position, radius, chestBuffer);
                 if (chestBuffer.Count > 0)
-                    ExtractorProcessor.ProcessBiofuel(bio, config, chestBuffer);
+                {
+                    try { ExtractorProcessor.ProcessBiofuel(bio, config, chestBuffer); }
+                    catch (Exception ex) { LogThrottled("Biofuel", ex); }
+                }
             }
 
             // 4. 回收机（默认关闭，手动开启后运行）
@@ -106,8 +117,18 @@ namespace RaftAutomation.Core
 
                 ChestHelper.GetCandidateChests(rec.transform.position, radius, chestBuffer);
                 if (chestBuffer.Count > 0)
-                    ExtractorProcessor.ProcessRecycler(rec, config, chestBuffer);
+                {
+                    try { ExtractorProcessor.ProcessRecycler(rec, config, chestBuffer); }
+                    catch (Exception ex) { LogThrottled("Recycler", ex); }
+                }
             }
+        }
+
+        private void LogThrottled(string tag, Exception ex)
+        {
+            if (Time.unscaledTime < nextErrorLogTime) return;
+            nextErrorLogTime = Time.unscaledTime + 10.0f;
+            Debug.LogWarning("[" + ModMeta.Name + "] " + tag + " 处理异常: " + ex.Message);
         }
     }
 }
