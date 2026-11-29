@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6, 2026-11-29
+
+### Fixed
+- Simplified `modinfo.json` display name to `Raft Atlas` so the RML Mod Manager row renders cleanly on a single line without missing CJK glyph boxes (`□`).
+
 ## 0.1.5, 2026-11-29
 
 ### Changed

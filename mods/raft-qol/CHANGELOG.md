@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.10, 2026-11-29
+
+### Fixed
+- Simplified `modinfo.json` `name` (`Raft QoL Plus`) and `author` (`red-socket / DammnMing`) to fit cleanly on a single line in the RML Mod Manager list without wrapping or missing CJK glyph boxes (`□`).
+
 ## 0.1.9, 2026-11-29
 
 ### Added
@@ -63,6 +68,11 @@
 - **HUD & i18n performance:** cached CJK font checks in `Locale.EnsureCjkFont`, added dirty-checking in `HudText` to avoid redundant UGUI rebuilds, and pooled/cached `PlayerMarkers` labels with threshold-gated `RectTransform` updates for zero per-frame allocations when steady.
 
 ### Unreleased
+
+## 0.1.10, 2026-11-29
+
+### Fixed
+- Simplified `modinfo.json` `name` (`Raft QoL Plus`) and `author` (`red-socket / DammnMing`) to fit cleanly on a single line in the RML Mod Manager list without wrapping or missing CJK glyph boxes (`□`).
 
 ## 0.1.9, 2026-11-29
 
