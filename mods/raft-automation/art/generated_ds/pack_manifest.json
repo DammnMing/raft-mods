@@ -1,0 +1,192 @@
+[
+  {
+    "key": "ds_dark_parchment",
+    "file": "textures\\ds_dark_parchment.png",
+    "format": "jpeg",
+    "quality": 90,
+    "resize": [
+      512,
+      512
+    ]
+  },
+  {
+    "key": "ds_card_bg",
+    "file": "textures\\ds_card_bg.png",
+    "format": "png",
+    "resize": [
+      256,
+      256
+    ]
+  },
+  {
+    "key": "ds_btn_bg",
+    "file": "textures\\ds_btn_bg.png",
+    "format": "png",
+    "resize": [
+      128,
+      128
+    ]
+  },
+  {
+    "key": "ds_btn_active_bg",
+    "file": "textures\\ds_btn_active_bg.png",
+    "format": "png",
+    "resize": [
+      128,
+      128
+    ]
+  },
+  {
+    "key": "ds_banner_bg",
+    "file": "textures\\ds_banner_bg.png",
+    "format": "png",
+    "resize": [
+      256,
+      96
+    ]
+  },
+  {
+    "key": "ds_vignette",
+    "file": "textures\\ds_vignette.png",
+    "format": "png",
+    "resize": [
+      256,
+      144
+    ]
+  },
+  {
+    "key": "icon_role_none",
+    "file": "icons\\icon_role_none.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_role_input",
+    "file": "icons\\icon_role_input.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_role_output",
+    "file": "icons\\icon_role_output.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_role_both",
+    "file": "icons\\icon_role_both.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_link",
+    "file": "icons\\icon_link.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_unlink",
+    "file": "icons\\icon_unlink.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_gear",
+    "file": "icons\\icon_gear.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_locate",
+    "file": "icons\\icon_locate.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_save",
+    "file": "icons\\icon_save.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_status_ok",
+    "file": "icons\\icon_status_ok.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_status_warn",
+    "file": "icons\\icon_status_warn.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_status_err",
+    "file": "icons\\icon_status_err.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_status_off",
+    "file": "icons\\icon_status_off.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_recipe",
+    "file": "icons\\icon_recipe.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  },
+  {
+    "key": "icon_chest",
+    "file": "icons\\icon_chest.png",
+    "format": "png",
+    "resize": [
+      112,
+      112
+    ]
+  }
+]

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using RaftAutomation.Assets;
 using RaftAutomation.Core;
 using RaftAutomation.Net;
 using UnityEngine;
@@ -15,7 +16,6 @@ namespace RaftAutomation.Ui
         private static ChestBadgeUi instance;
 
         private static readonly FieldInfo InvRectField = AccessTools.Field(typeof(Inventory), "invRectTransform");
-        private static readonly FieldInfo SortButtonField = AccessTools.Field(typeof(Inventory), "sortButton");
 
         private readonly AutomationConfig config;
         private readonly WorldStateStore store;
@@ -23,26 +23,27 @@ namespace RaftAutomation.Ui
         private readonly AutomationSync sync;
         private readonly AudioFeedback audio;
         private readonly InteractionController interaction;
-        private readonly ChestAssociationSummary summary = new ChestAssociationSummary();
+        private readonly List<string> summaryParts = new List<string>(8);
         private readonly Vector3[] worldCornersBuffer = new Vector3[4];
 
         private GameObject rootObj;
         private RectTransform roleBtnRect;
         private Image roleBtnBg;
-        private Image roleBtnBorder;
-        private RawImage roleIconImage;
+        private Image roleIconImage;
+
+        private RectTransform linkBtnRect;
+        private Image linkBtnBg;
+        private Image linkIconImage;
 
         private GameObject tooltipObj;
         private RectTransform tooltipRect;
-        private Text tooltipText;
-
-        private Texture2D texNone;
-        private Texture2D texInput;
-        private Texture2D texOutput;
-        private Texture2D texBoth;
+        private Image tooltipRoleIcon;
+        private Text tooltipTitle;
+        private Text tooltipBindings;
+        private Text tooltipHint;
 
         private Storage_Small openChest;
-        private bool vanillaStyleApplied;
+        private int hoveredButtonIndex = -1; // 0 = role, 1 = link
 
         public ChestBadgeUi(
             AutomationConfig config,
@@ -94,28 +95,47 @@ namespace RaftAutomation.Ui
             if (rootObj == null || !rootObj.activeSelf || openChest == null || !openChest.IsOpen)
                 return;
 
-            UpdateButtonAnchorPosition();
+            UpdateButtonAnchorPositions();
 
             Vector2 pos = Input.mousePosition;
-            bool hovering = roleBtnRect != null
+            bool hoverRole = roleBtnRect != null
                 && roleBtnRect.gameObject.activeInHierarchy
                 && RectTransformUtility.RectangleContainsScreenPoint(roleBtnRect, pos, null);
+            bool hoverLink = !hoverRole && linkBtnRect != null
+                && linkBtnRect.gameObject.activeInHierarchy
+                && RectTransformUtility.RectangleContainsScreenPoint(linkBtnRect, pos, null);
 
-            if (tooltipObj != null && tooltipObj.activeSelf != hovering)
-                tooltipObj.SetActive(hovering);
-
-            if (!hovering)
-                return;
-
-            if (Input.GetMouseButtonDown(0))
+            int nextHover = hoverRole ? 0 : (hoverLink ? 1 : -1);
+            if (nextHover != hoveredButtonIndex)
             {
-                CycleChestRole();
-                return;
+                hoveredButtonIndex = nextHover;
+                AutomationTheme.ApplyBtnBg(roleBtnBg, hoveredButtonIndex == 0);
+                AutomationTheme.ApplyBtnBg(linkBtnBg, hoveredButtonIndex == 1);
+                RefreshTooltipContent();
             }
 
-            if (Input.GetMouseButtonDown(1))
+            if (tooltipObj != null && tooltipObj.activeSelf != (hoveredButtonIndex >= 0))
+                tooltipObj.SetActive(hoveredButtonIndex >= 0);
+
+            if (hoveredButtonIndex == 0)
             {
-                UnbindAllMachines();
+                if (Input.GetMouseButtonDown(0))
+                {
+                    CycleChestRole();
+                    return;
+                }
+                if (Input.GetMouseButtonDown(1))
+                {
+                    UnbindAllMachines();
+                    return;
+                }
+            }
+            else if (hoveredButtonIndex == 1)
+            {
+                if (Input.GetMouseButtonDown(0))
+                {
+                    StartLinkModeAndCloseChest();
+                }
             }
         }
 
@@ -123,6 +143,29 @@ namespace RaftAutomation.Ui
         {
             if (openChest != null && openChest.IsOpen)
                 OnChestOpened(openChest);
+        }
+
+        private void StartLinkModeAndCloseChest()
+        {
+            Storage_Small targetChest = openChest;
+            if (targetChest == null || targetChest.ObjectIndex == 0) return;
+
+            if (config.PlaySound && audio != null)
+                audio.Play(true);
+
+            Hide();
+
+            Raft_Network net = ComponentManager<Raft_Network>.Value;
+            Network_Player localPlayer = net != null ? net.GetLocalPlayer() : ComponentManager<Network_Player>.Value;
+            bool closed = false;
+            if (localPlayer != null && localPlayer.StorageManager != null)
+                closed = localPlayer.StorageManager.CloseCurrentStorage();
+
+            if (!closed && localPlayer != null)
+                targetChest.Close(localPlayer);
+
+            if (interaction != null)
+                interaction.BeginLinkModeFromChest(targetChest);
         }
 
         private void CycleChestRole()
@@ -183,45 +226,53 @@ namespace RaftAutomation.Ui
             }
 
             EnsureUi();
-            TryApplyVanillaButtonStyle(inv);
-            UpdateButtonAnchorPosition();
+            UpdateButtonAnchorPositions();
 
             ChestRole role = store.GetChestRole(chest.ObjectIndex);
-            registry.CollectChestAssociations(chest, config, store, summary);
-            int boundTotal = 0;
-            foreach (KeyValuePair<string, int> kv in summary.PrimaryCounts)
-                boundTotal += kv.Value;
+            if (roleIconImage != null)
+                roleIconImage.sprite = AutomationTheme.GetRoleIcon(role);
 
-            UpdateButtonVisual(role, boundTotal);
+            RefreshTooltipContent();
             if (!rootObj.activeSelf)
                 rootObj.SetActive(true);
         }
 
-        private void TryApplyVanillaButtonStyle(Inventory inv)
+        private void RefreshTooltipContent()
         {
-            if (vanillaStyleApplied || inv == null || roleBtnBg == null || SortButtonField == null)
-                return;
+            if (openChest == null || tooltipTitle == null) return;
 
-            GameObject sortGo = SortButtonField.GetValue(inv) as GameObject;
-            if (sortGo == null) return;
+            ChestRole role;
+            int boundCount;
+            MachineDiagnostics.EvaluateChest(openChest, store, registry, out role, out boundCount, summaryParts);
 
-            Image sortImg = sortGo.GetComponent<Image>();
-            if (sortImg != null && sortImg.sprite != null)
+            if (tooltipRoleIcon != null)
+                tooltipRoleIcon.sprite = AutomationTheme.GetRoleIcon(role);
+
+            tooltipTitle.text = "储物箱 · " + AutomationTheme.GetRoleLabel(role);
+            tooltipTitle.color = AutomationTheme.GetRoleColorOnParchment(role);
+
+            if (boundCount == 0 || summaryParts.Count == 0)
             {
-                roleBtnBg.sprite = sortImg.sprite;
-                roleBtnBg.type = sortImg.type;
-                roleBtnBg.color = new Color(0.54f, 0.39f, 0.24f, 0.96f);
-                if (roleBtnBorder != null)
-                    roleBtnBorder.color = new Color(0.24f, 0.16f, 0.09f, 0.92f);
-                vanillaStyleApplied = true;
+                tooltipBindings.text = "尚未绑定任何机器";
+            }
+            else
+            {
+                tooltipBindings.text = "已绑 " + boundCount + " 台：" + string.Join(" · ", summaryParts.ToArray());
+            }
+
+            if (tooltipHint != null)
+            {
+                tooltipHint.text = hoveredButtonIndex == 1
+                    ? "左键：关闭箱子并进入 3D 连线绑定模式"
+                    : "左键：切换箱子角色   |   右键：解绑全部机器";
             }
         }
 
-        private void UpdateButtonAnchorPosition()
+        private void UpdateButtonAnchorPositions()
         {
-            if (roleBtnRect == null || openChest == null) return;
+            if (roleBtnRect == null || linkBtnRect == null || openChest == null) return;
 
-            Vector2 targetScreenPos = new Vector2(Screen.width * 0.72f, Screen.height * 0.62f);
+            Vector2 topBtnPos = new Vector2(Screen.width * 0.72f, Screen.height * 0.62f);
             Inventory inv = openChest.GetInventoryReference();
             if (inv != null && InvRectField != null)
             {
@@ -244,68 +295,32 @@ namespace RaftAutomation.Ui
                     }
 
                     if (maxX > 0f && maxY > 0f)
-                        targetScreenPos = new Vector2(maxX + 34f, maxY - 34f);
+                        topBtnPos = new Vector2(maxX + 38f, maxY - 36f);
                 }
             }
 
-            float margin = 30f;
-            targetScreenPos.x = Mathf.Clamp(targetScreenPos.x, margin, Screen.width - margin);
-            targetScreenPos.y = Mathf.Clamp(targetScreenPos.y, margin, Screen.height - margin);
-            roleBtnRect.position = targetScreenPos;
+            float margin = 32f;
+            topBtnPos.x = Mathf.Clamp(topBtnPos.x, margin, Screen.width - margin);
+            topBtnPos.y = Mathf.Clamp(topBtnPos.y, margin + 62f, Screen.height - margin);
+            roleBtnRect.position = topBtnPos;
+            linkBtnRect.position = new Vector2(topBtnPos.x, topBtnPos.y - 58f);
 
             if (tooltipRect != null)
             {
-                float tx = Mathf.Clamp(targetScreenPos.x, 120f, Screen.width - 120f);
-                float ty = Mathf.Clamp(targetScreenPos.y - 44f, 24f, Screen.height - 24f);
+                Vector2 anchorBtn = hoveredButtonIndex == 1 ? (Vector2)linkBtnRect.position : topBtnPos;
+                float cardW = 290f;
+                float tx = anchorBtn.x + 34f + cardW * 0.5f;
+                if (tx + cardW * 0.5f > Screen.width - 14f)
+                    tx = anchorBtn.x - 34f - cardW * 0.5f;
+                float ty = Mathf.Clamp(anchorBtn.y - 10f, 64f, Screen.height - 64f);
                 tooltipRect.position = new Vector2(tx, ty);
-            }
-        }
-
-        private void UpdateButtonVisual(ChestRole role, int boundCount)
-        {
-            EnsureIconTextures();
-            if (roleIconImage != null)
-            {
-                switch (role)
-                {
-                    case ChestRole.Input: roleIconImage.texture = texInput; break;
-                    case ChestRole.Output: roleIconImage.texture = texOutput; break;
-                    case ChestRole.InputOutput: roleIconImage.texture = texBoth; break;
-                    default: roleIconImage.texture = texNone; break;
-                }
-            }
-
-            if (roleBtnBg != null && !vanillaStyleApplied)
-            {
-                switch (role)
-                {
-                    case ChestRole.Input: roleBtnBg.color = new Color(0.24f, 0.34f, 0.44f, 0.96f); break;
-                    case ChestRole.Output: roleBtnBg.color = new Color(0.24f, 0.38f, 0.28f, 0.96f); break;
-                    case ChestRole.InputOutput: roleBtnBg.color = new Color(0.46f, 0.36f, 0.18f, 0.96f); break;
-                    default: roleBtnBg.color = new Color(0.36f, 0.28f, 0.20f, 0.94f); break;
-                }
-            }
-
-            if (tooltipText != null)
-            {
-                string roleName;
-                switch (role)
-                {
-                    case ChestRole.Input: roleName = "输入"; break;
-                    case ChestRole.Output: roleName = "输出"; break;
-                    case ChestRole.InputOutput: roleName = "输入输出"; break;
-                    default: roleName = "普通"; break;
-                }
-
-                tooltipText.text = boundCount > 0
-                    ? (roleName + " · 左键切换 / 右键全解绑(" + boundCount + "机)")
-                    : (roleName + " · 左键切换状态");
             }
         }
 
         public void Hide()
         {
             openChest = null;
+            hoveredButtonIndex = -1;
             if (tooltipObj != null && tooltipObj.activeSelf)
                 tooltipObj.SetActive(false);
             if (rootObj != null && rootObj.activeSelf)
@@ -316,7 +331,7 @@ namespace RaftAutomation.Ui
         {
             if (rootObj != null) return;
 
-            Font font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            Font font = AutomationTheme.GetUiFont();
             rootObj = new GameObject("RaftAutomation_ChestBadge");
             Object.DontDestroyOnLoad(rootObj);
 
@@ -328,200 +343,113 @@ namespace RaftAutomation.Ui
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
 
-            // 单按钮容器（默认暖木外框）
-            GameObject btnGo = new GameObject("RoleIconBtn");
-            btnGo.transform.SetParent(rootObj.transform, false);
-            roleBtnRect = btnGo.AddComponent<RectTransform>();
-            roleBtnRect.sizeDelta = new Vector2(46f, 46f);
-            roleBtnBorder = btnGo.AddComponent<Image>();
-            roleBtnBorder.color = new Color(0.22f, 0.15f, 0.09f, 0.95f);
+            // 按钮 1：角色切换
+            roleBtnRect = CreateIconButton(rootObj.transform, "RoleIconBtn", null, out roleBtnBg, out roleIconImage);
+            // 按钮 2：连线绑定
+            linkBtnRect = CreateIconButton(rootObj.transform, "LinkIconBtn", EmbeddedTextures.GetSprite("icon_link"), out linkBtnBg, out linkIconImage);
 
-            GameObject innerGo = new GameObject("InnerBg");
-            innerGo.transform.SetParent(btnGo.transform, false);
-            RectTransform innerRt = innerGo.AddComponent<RectTransform>();
-            innerRt.anchorMin = Vector2.zero;
-            innerRt.anchorMax = Vector2.one;
-            innerRt.offsetMin = new Vector2(3f, 3f);
-            innerRt.offsetMax = new Vector2(-3f, -3f);
-            roleBtnBg = innerGo.AddComponent<Image>();
-            roleBtnBg.color = new Color(0.36f, 0.28f, 0.20f, 0.95f);
-            roleBtnBg.raycastTarget = false;
-
-            GameObject iconGo = new GameObject("Icon");
-            iconGo.transform.SetParent(innerGo.transform, false);
-            RectTransform iconRt = iconGo.AddComponent<RectTransform>();
-            iconRt.anchorMin = new Vector2(0.5f, 0.5f);
-            iconRt.anchorMax = new Vector2(0.5f, 0.5f);
-            iconRt.sizeDelta = new Vector2(30f, 30f);
-            roleIconImage = iconGo.AddComponent<RawImage>();
-            roleIconImage.raycastTarget = false;
-
-            // 悬停微提示（平时隐藏，无常驻文字）
-            tooltipObj = new GameObject("HoverTooltip");
+            // 右侧羊皮纸悬浮详情卡（平时隐藏）
+            tooltipObj = new GameObject("ParchmentHoverCard");
             tooltipObj.transform.SetParent(rootObj.transform, false);
             tooltipRect = tooltipObj.AddComponent<RectTransform>();
-            tooltipRect.sizeDelta = new Vector2(236f, 28f);
+            tooltipRect.sizeDelta = new Vector2(290f, 106f);
             Image tipBg = tooltipObj.AddComponent<Image>();
-            tipBg.color = new Color(0.12f, 0.10f, 0.08f, 0.92f);
+            AutomationTheme.ApplyCardBg(tipBg);
             tipBg.raycastTarget = false;
 
-            GameObject tipTextGo = new GameObject("Label");
-            tipTextGo.transform.SetParent(tooltipObj.transform, false);
-            RectTransform tipTextRt = tipTextGo.AddComponent<RectTransform>();
-            tipTextRt.anchorMin = Vector2.zero;
-            tipTextRt.anchorMax = Vector2.one;
-            tipTextRt.offsetMin = new Vector2(6f, 0f);
-            tipTextRt.offsetMax = new Vector2(-6f, 0f);
-            tooltipText = tipTextGo.AddComponent<Text>();
-            tooltipText.font = font;
-            tooltipText.fontSize = 13;
-            tooltipText.fontStyle = FontStyle.Bold;
-            tooltipText.alignment = TextAnchor.MiddleCenter;
-            tooltipText.color = new Color(0.96f, 0.90f, 0.72f, 1f);
-            tooltipText.raycastTarget = false;
+            GameObject iconGo = new GameObject("TipRoleIcon");
+            iconGo.transform.SetParent(tooltipObj.transform, false);
+            RectTransform iconRt = iconGo.AddComponent<RectTransform>();
+            iconRt.anchoredPosition = new Vector2(-114f, 24f);
+            iconRt.sizeDelta = new Vector2(28f, 28f);
+            tooltipRoleIcon = iconGo.AddComponent<Image>();
+            tooltipRoleIcon.raycastTarget = false;
+
+            tooltipTitle = CreateCardText(tooltipObj.transform, font, 16, FontStyle.Bold,
+                AutomationTheme.InkDark, new Vector2(18f, 24f), new Vector2(220f, 28f));
+
+            tooltipBindings = CreateCardText(tooltipObj.transform, font, 14, FontStyle.Normal,
+                AutomationTheme.InkMuted, new Vector2(0f, -2f), new Vector2(252f, 26f));
+
+            tooltipHint = CreateCardText(tooltipObj.transform, font, 12, FontStyle.Bold,
+                AutomationTheme.InkDark, new Vector2(0f, -28f), new Vector2(252f, 24f));
 
             tooltipObj.SetActive(false);
         }
 
-        private void EnsureIconTextures()
+        private static RectTransform CreateIconButton(
+            Transform parent,
+            string name,
+            Sprite iconSprite,
+            out Image bgImg,
+            out Image iconImg)
         {
-            if (texNone != null) return;
-            texNone = BuildRoleTexture(ChestRole.None);
-            texInput = BuildRoleTexture(ChestRole.Input);
-            texOutput = BuildRoleTexture(ChestRole.Output);
-            texBoth = BuildRoleTexture(ChestRole.InputOutput);
+            GameObject btnGo = new GameObject(name);
+            btnGo.transform.SetParent(parent, false);
+            RectTransform rt = btnGo.AddComponent<RectTransform>();
+            rt.sizeDelta = new Vector2(50f, 50f);
+
+            bgImg = btnGo.AddComponent<Image>();
+            AutomationTheme.ApplyBtnBg(bgImg, false);
+
+            GameObject icoGo = new GameObject("Icon");
+            icoGo.transform.SetParent(btnGo.transform, false);
+            RectTransform icoRt = icoGo.AddComponent<RectTransform>();
+            icoRt.anchorMin = new Vector2(0.5f, 0.5f);
+            icoRt.anchorMax = new Vector2(0.5f, 0.5f);
+            icoRt.sizeDelta = new Vector2(34f, 34f);
+
+            iconImg = icoGo.AddComponent<Image>();
+            iconImg.sprite = iconSprite;
+            iconImg.raycastTarget = false;
+            return rt;
         }
 
-        private static Texture2D BuildRoleTexture(ChestRole role)
+        private static Text CreateCardText(
+            Transform parent,
+            Font font,
+            int fontSize,
+            FontStyle style,
+            Color color,
+            Vector2 pos,
+            Vector2 size)
         {
-            const int size = 64;
-            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            tex.filterMode = FilterMode.Bilinear;
-            tex.wrapMode = TextureWrapMode.Clamp;
-
-            Color[] pixels = new Color[size * size];
-            Color clear = new Color(0f, 0f, 0f, 0f);
-            for (int i = 0; i < pixels.Length; i++)
-                pixels[i] = clear;
-
-            if (role == ChestRole.None)
-            {
-                Color c = new Color(0.84f, 0.84f, 0.82f, 0.92f);
-                DrawRing(pixels, size, 32f, 32f, 19f, 4.2f, c);
-                DrawLine(pixels, size, 19f, 19f, 45f, 45f, 4.0f, c);
-            }
-            else if (role == ChestRole.Input)
-            {
-                Color c = new Color(0.42f, 0.78f, 1.0f, 1f);
-                // 向下箭头 + 底部托盘
-                DrawLine(pixels, size, 32f, 52f, 32f, 22f, 5.2f, c);
-                DrawLine(pixels, size, 18f, 33f, 32f, 19f, 5.0f, c);
-                DrawLine(pixels, size, 46f, 33f, 32f, 19f, 5.0f, c);
-                DrawLine(pixels, size, 15f, 12f, 49f, 12f, 4.5f, c);
-            }
-            else if (role == ChestRole.Output)
-            {
-                Color c = new Color(0.45f, 0.92f, 0.56f, 1f);
-                // 向上箭头 + 底部托盘
-                DrawLine(pixels, size, 32f, 18f, 32f, 48f, 5.2f, c);
-                DrawLine(pixels, size, 18f, 37f, 32f, 51f, 5.0f, c);
-                DrawLine(pixels, size, 46f, 37f, 32f, 51f, 5.0f, c);
-                DrawLine(pixels, size, 15f, 12f, 49f, 12f, 4.5f, c);
-            }
-            else
-            {
-                Color c = new Color(1.0f, 0.80f, 0.28f, 1f);
-                // 左向下 + 右向上双向箭头
-                DrawLine(pixels, size, 21f, 50f, 21f, 14f, 4.6f, c);
-                DrawLine(pixels, size, 11f, 24f, 21f, 13f, 4.4f, c);
-                DrawLine(pixels, size, 31f, 24f, 21f, 13f, 4.4f, c);
-
-                DrawLine(pixels, size, 43f, 14f, 43f, 50f, 4.6f, c);
-                DrawLine(pixels, size, 33f, 40f, 43f, 51f, 4.4f, c);
-                DrawLine(pixels, size, 53f, 40f, 43f, 51f, 4.4f, c);
-            }
-
-            tex.SetPixels(pixels);
-            tex.Apply(false, true);
-            return tex;
-        }
-
-        private static void DrawRing(Color[] pixels, int size, float cx, float cy, float radius, float thickness, Color color)
-        {
-            float half = thickness * 0.5f;
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = x + 0.5f - cx;
-                    float dy = y + 0.5f - cy;
-                    float d = Mathf.Abs(Mathf.Sqrt(dx * dx + dy * dy) - radius);
-                    if (d <= half + 1.0f)
-                    {
-                        float alpha = Mathf.Clamp01((half + 1.0f - d));
-                        BlendPixel(pixels, y * size + x, color, alpha);
-                    }
-                }
-            }
-        }
-
-        private static void DrawLine(Color[] pixels, int size, float x0, float y0, float x1, float y1, float thickness, Color color)
-        {
-            float half = thickness * 0.5f;
-            float vx = x1 - x0;
-            float vy = y1 - y0;
-            float lenSqr = vx * vx + vy * vy;
-            if (lenSqr <= 0.0001f) return;
-
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    float px = x + 0.5f - x0;
-                    float py = y + 0.5f - y0;
-                    float t = Mathf.Clamp01((px * vx + py * vy) / lenSqr);
-                    float dx = px - t * vx;
-                    float dy = py - t * vy;
-                    float d = Mathf.Sqrt(dx * dx + dy * dy);
-                    if (d <= half + 1.0f)
-                    {
-                        float alpha = Mathf.Clamp01(half + 1.0f - d);
-                        BlendPixel(pixels, y * size + x, color, alpha);
-                    }
-                }
-            }
-        }
-
-        private static void BlendPixel(Color[] pixels, int idx, Color src, float coverage)
-        {
-            float a = src.a * coverage;
-            if (a <= 0.001f) return;
-            Color dst = pixels[idx];
-            if (a > dst.a)
-                pixels[idx] = new Color(src.r, src.g, src.b, a);
+            GameObject go = new GameObject("Label");
+            go.transform.SetParent(parent, false);
+            RectTransform rt = go.AddComponent<RectTransform>();
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            Text t = go.AddComponent<Text>();
+            t.font = font;
+            t.fontSize = fontSize;
+            t.fontStyle = style;
+            t.color = color;
+            t.alignment = TextAnchor.MiddleLeft;
+            t.raycastTarget = false;
+            return t;
         }
 
         public void Dispose()
         {
             openChest = null;
+            hoveredButtonIndex = -1;
             if (rootObj != null)
             {
                 Object.Destroy(rootObj);
                 rootObj = null;
             }
-            if (texNone != null) { Object.Destroy(texNone); texNone = null; }
-            if (texInput != null) { Object.Destroy(texInput); texInput = null; }
-            if (texOutput != null) { Object.Destroy(texOutput); texOutput = null; }
-            if (texBoth != null) { Object.Destroy(texBoth); texBoth = null; }
-
             roleBtnRect = null;
             roleBtnBg = null;
-            roleBtnBorder = null;
             roleIconImage = null;
+            linkBtnRect = null;
+            linkBtnBg = null;
+            linkIconImage = null;
             tooltipObj = null;
             tooltipRect = null;
-            tooltipText = null;
-            vanillaStyleApplied = false;
+            tooltipRoleIcon = null;
+            tooltipTitle = null;
+            tooltipBindings = null;
+            tooltipHint = null;
             if (instance == this)
                 instance = null;
         }

@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
+using System.Reflection;
 using HarmonyLib;
+using RaftAutomation.Assets;
 using RaftAutomation.Core;
 using RaftAutomation.Net;
 using UnityEngine;
@@ -14,6 +17,7 @@ namespace RaftAutomation.Ui
         {
             public GameObject Root;
             public Image Bg;
+            public Image Icon;
             public Text Label;
             public bool Armed = true;
             public float HideAtTime;
@@ -23,13 +27,18 @@ namespace RaftAutomation.Ui
         private const float BadgeTriggerDistSqr = 12.25f; // 3.5m 靠近触发
         private const float BadgeRearmDistSqr = 25.0f;    // 5.0m 离开重置
         private const float BadgeShowDuration = 3.0f;     // 显示 3 秒自动隐藏
-        private const float BindModeVisibleDistSqr = 64.0f; // 绑定模式 8m 内显示
+        private const float BindModeVisibleDistSqr = 64.0f; // 连线模式 8m 内显示
+        private const float LinkLineRangeSqr = 144.0f;     // 按住 Shift 查看 12m 内连线
+
+        public static bool IsLinkModeActive { get; private set; }
+        private static float suppressPauseUntilTime;
 
         private readonly AutomationConfig config;
         private readonly WorldStateStore store;
         private readonly MachineRegistry registry;
         private readonly AutomationSync sync;
         private readonly AudioFeedback audio;
+        private readonly LinkLineRenderer lineRenderer = new LinkLineRenderer();
 
         private readonly Dictionary<CookingTable_Recipe_UI, BadgeVisual> highlightBadges = new Dictionary<CookingTable_Recipe_UI, BadgeVisual>();
         private readonly HashSet<CookingTable_Recipe_UI> desiredHighlighted = new HashSet<CookingTable_Recipe_UI>();
@@ -43,6 +52,8 @@ namespace RaftAutomation.Ui
         private readonly HashSet<uint> desiredChests = new HashSet<uint>();
         private readonly List<uint> staleChestIds = new List<uint>();
 
+        private readonly List<uint> linkChestIdBuffer = new List<uint>(4);
+        private readonly List<string> chestSummaryScratch = new List<string>(8);
         private readonly RaycastHit[] hitBuffer = new RaycastHit[16];
 
         private Camera cachedCam;
@@ -52,15 +63,23 @@ namespace RaftAutomation.Ui
 
         private uint selectedChestId;
         private Storage_Small selectedChestRef;
+        private float linkIgnoreClickUntil;
 
-        private static bool suppressUseItemThisFrame;
+        // 瞄准即现羊皮纸状态诊断卡
+        private GameObject cardRoot;
+        private Image cardIcon;
+        private Text cardTitle;
+        private Text cardStatus;
+        private Text cardDetail;
+        private Text cardHint;
 
-        // 轻量 HUD 提示条
-        private GameObject hudRoot;
-        private Text hudText;
-        private Image hudBg;
-        private string lastHudMsg = "";
-        private string toastMsg = "";
+        // 顶部连线模式横幅 & 操作 Toast 横幅
+        private GameObject bannerRoot;
+        private Image bannerIcon;
+        private Text bannerText;
+
+        private GameObject toastRoot;
+        private Text toastText;
         private float toastExpireTime;
 
         public InteractionController(
@@ -80,23 +99,83 @@ namespace RaftAutomation.Ui
         public static void Patch(Harmony harmony)
         {
             if (harmony == null) return;
-            System.Reflection.MethodInfo useItemUpdate = AccessTools.Method(typeof(UseItemController), "Update");
-            if (useItemUpdate != null)
-            {
-                harmony.Patch(
-                    useItemUpdate,
-                    prefix: new HarmonyMethod(typeof(InteractionController), "PrefixUseItemUpdate"));
-            }
+
+            TryPrefix(harmony, typeof(UseItemController), "Update", null, "PrefixBlockInLinkMode");
+            TryPrefix(harmony, typeof(Axe), "Update", null, "PrefixBlockInLinkMode");
+            TryPrefix(harmony, typeof(Hammer), "Update", null, "PrefixBlockInLinkMode");
+            TryPrefix(harmony, typeof(Hook), "Update", null, "PrefixBlockInLinkMode");
+            TryPrefix(harmony, typeof(BlockCreator), "Update", null, "PrefixBlockInLinkMode");
+            TryPrefix(harmony, typeof(PaintBrush), "Update", null, "PrefixBlockPaintBrush");
+            TryPrefix(harmony, typeof(Throwable), "Update", null, "PrefixBlockInLinkMode");
+            TryPrefix(harmony, typeof(MeleeWeapon), "OnMeleeStart", null, "PrefixBlockInLinkMode");
+
+            TryPrefix(harmony, typeof(MyInput), "GetButtonDown", new Type[] { typeof(string) }, "PrefixBlockMyInput");
+            TryPrefix(harmony, typeof(MyInput), "GetButton", new Type[] { typeof(string) }, "PrefixBlockMyInput");
+            TryPrefix(harmony, typeof(MyInput), "GetButtonUp", new Type[] { typeof(string) }, "PrefixBlockMyInput");
+
+            TryPrefix(harmony, typeof(CanvasHelper), "OpenMenu", new Type[] { typeof(MenuType), typeof(bool) }, "PrefixBlockPauseMenu");
+            TryPrefix(harmony, typeof(CanvasHelper), "OpenMenuCloseOther", new Type[] { typeof(MenuType), typeof(bool) }, "PrefixBlockPauseMenu");
         }
 
-        private static bool PrefixUseItemUpdate()
+        private static void TryPrefix(Harmony harmony, Type t, string methodName, Type[] args, string prefix)
         {
-            if (suppressUseItemThisFrame)
+            MethodInfo m = args == null
+                ? AccessTools.Method(t, methodName)
+                : AccessTools.Method(t, methodName, args);
+            if (m != null)
+                harmony.Patch(m, prefix: new HarmonyMethod(typeof(InteractionController), prefix));
+        }
+
+        private static bool PrefixBlockInLinkMode()
+        {
+            return !IsLinkModeActive;
+        }
+
+        private static bool PrefixBlockPaintBrush(ref bool __result)
+        {
+            if (!IsLinkModeActive) return true;
+            __result = false;
+            return false;
+        }
+
+        private static bool PrefixBlockMyInput(string identifier, ref bool __result)
+        {
+            if (!IsLinkModeActive || string.IsNullOrEmpty(identifier)) return true;
+            if (identifier == "LMB" || identifier == "RMB" || identifier == "Attack" || identifier == "Use"
+                || identifier == "Primary" || identifier == "Secondary")
             {
-                suppressUseItemThisFrame = false;
+                __result = false;
                 return false;
             }
             return true;
+        }
+
+        private static bool PrefixBlockPauseMenu(MenuType menuType, ref bool __result)
+        {
+            if ((IsLinkModeActive || Time.unscaledTime < suppressPauseUntilTime) && menuType == MenuType.PauseMenu)
+            {
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+
+        public void BeginLinkModeFromChest(Storage_Small chest)
+        {
+            if (chest == null || chest.ObjectIndex == 0) return;
+            selectedChestId = chest.ObjectIndex;
+            selectedChestRef = chest;
+            IsLinkModeActive = true;
+            linkIgnoreClickUntil = Time.unscaledTime + 0.18f;
+            MarkHighlightsDirty();
+            UpdateBannerUi();
+        }
+
+        public void TriggerLocateBeacon(Vector3 worldPos, string label)
+        {
+            lineRenderer.ShowBeacon(worldPos, 4.5f);
+            if (!string.IsNullOrEmpty(label))
+                ShowToast("已定位：" + label + "（金色光柱指引 4 秒）", 2.8f);
         }
 
         public void MarkHighlightsDirty()
@@ -106,17 +185,37 @@ namespace RaftAutomation.Ui
 
         public void Tick(bool settingsOpen)
         {
-            suppressUseItemThisFrame = false;
-
-            if (!ModMeta.IsInWorld())
+            if (!ModMeta.IsWorldReady())
             {
-                ExitBindMode(false);
-                HideHud();
+                ExitLinkMode(false);
+                HideCard();
+                HideBanner();
+                HideToast();
+                lineRenderer.HideAll();
                 return;
             }
 
-            if (selectedChestId != 0 && (selectedChestRef == null || settingsOpen || CanvasHelper.ActiveMenu != MenuType.None || Input.GetKeyDown(KeyCode.Escape)))
-                ExitBindMode(true);
+            if (selectedChestId != 0)
+            {
+                bool menuPressed = Input.GetKeyDown(KeyCode.Escape)
+                    || Input.GetKeyDown(KeyCode.Tab)
+                    || Input.GetKeyDown(config.GetSettingsKey())
+                    || Input.GetKeyDown(KeyCode.M)
+                    || Input.GetKeyDown(KeyCode.F8);
+
+                if (menuPressed)
+                {
+                    if (Input.GetKeyDown(KeyCode.Escape))
+                        suppressPauseUntilTime = Time.unscaledTime + 0.22f;
+                    ExitLinkMode(true);
+                    if (config.PlaySound && audio != null) audio.Play(false);
+                    ShowToast("已退出 3D 连线绑定模式", 1.6f);
+                }
+                else if (selectedChestRef == null || settingsOpen || CanvasHelper.ActiveMenu != MenuType.None)
+                {
+                    ExitLinkMode(true);
+                }
+            }
 
             if (Time.unscaledTime >= nextHighlightSyncTime)
             {
@@ -128,52 +227,39 @@ namespace RaftAutomation.Ui
 
             UpdateBillboardRotations();
 
+            if (toastRoot != null && toastRoot.activeSelf && Time.unscaledTime >= toastExpireTime)
+                HideToast();
+
             if (settingsOpen || CanvasHelper.ActiveMenu != MenuType.None)
             {
-                HideHud();
+                HideCard();
+                HideBanner();
+                lineRenderer.BeginFrame();
+                Camera c = GetMainCamera();
+                lineRenderer.EndFrame(c != null ? c.transform.position : Vector3.zero, c != null ? c.transform.forward : Vector3.forward);
                 return;
             }
 
-            bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            bool triggerPressed = false;
-            if (config.ToggleWithShiftRightClick && shiftHeld && Input.GetMouseButtonDown(1))
-                triggerPressed = true;
-            else
+            if (IsLinkModeActive)
             {
-                KeyCode alt = config.GetAlternateToggleKey();
-                if (alt != KeyCode.None && Input.GetKeyDown(alt))
-                    triggerPressed = true;
-            }
-
-            if (triggerPressed)
-                HandleToggleAttempt();
-
-            if (Time.unscaledTime < toastExpireTime && !string.IsNullOrEmpty(toastMsg))
-            {
-                ShowHud(toastMsg);
-                return;
-            }
-
-            if (selectedChestId != 0)
-            {
-                if (Time.unscaledTime >= nextHoverCheckTime)
-                {
-                    nextHoverCheckTime = Time.unscaledTime + 0.1f;
-                    UpdateBindModePrompt();
-                }
-            }
-            else if (shiftHeld && config.ToggleWithShiftRightClick)
-            {
-                if (Time.unscaledTime >= nextHoverCheckTime)
-                {
-                    nextHoverCheckTime = Time.unscaledTime + 0.1f;
-                    UpdateHoverPrompt();
-                }
+                UpdateBannerUi();
+                HandleLinkModeClicks();
             }
             else
             {
-                HideHud();
+                HideBanner();
+                KeyCode toggleKey = config.GetMachineToggleKey();
+                if (toggleKey != KeyCode.None && Input.GetKeyDown(toggleKey))
+                    HandleToggleKeyPressed();
             }
+
+            if (Time.unscaledTime >= nextHoverCheckTime)
+            {
+                nextHoverCheckTime = Time.unscaledTime + 0.1f;
+                UpdateTargetCard();
+            }
+
+            UpdateLinkLines();
         }
 
         public void PulseMachineBadge(uint objectIndex)
@@ -196,11 +282,18 @@ namespace RaftAutomation.Ui
             }
         }
 
-        private void ExitBindMode(bool dirty)
+        private void ExitLinkMode(bool dirty)
         {
-            if (selectedChestId == 0 && selectedChestRef == null) return;
+            IsLinkModeActive = false;
+            if (selectedChestId == 0 && selectedChestRef == null)
+            {
+                HideBanner();
+                return;
+            }
+
             selectedChestId = 0;
             selectedChestRef = null;
+            HideBanner();
 
             Camera cam = GetMainCamera();
             Vector3 camPos = cam != null ? cam.transform.position : Vector3.zero;
@@ -219,6 +312,395 @@ namespace RaftAutomation.Ui
             if (dirty) MarkHighlightsDirty();
         }
 
+        private void HandleLinkModeClicks()
+        {
+            if (Time.unscaledTime < linkIgnoreClickUntil) return;
+
+            bool leftClick = Input.GetMouseButtonDown(0);
+            bool rightClick = Input.GetMouseButtonDown(1);
+            if (!leftClick && !rightClick) return;
+
+            Camera cam = GetMainCamera();
+            if (cam == null) return;
+
+            Ray ray = new Ray(cam.transform.position, cam.transform.forward);
+            MachineEntry entry;
+            float mDist;
+            if (!RaycastMachine(ray, out entry, out mDist))
+                return;
+
+            if (selectedChestRef == null || selectedChestId == 0)
+            {
+                ExitLinkMode(true);
+                return;
+            }
+
+            string machineName = MachineRegistry.GetDisplayName(entry.Kind);
+            bool alreadyBound = store.IsBound(entry.ObjectIndex, selectedChestId);
+
+            if (leftClick)
+            {
+                float maxDist = config.MaxBindDistance;
+                if (entry.Transform != null && (entry.Transform.position - selectedChestRef.transform.position).sqrMagnitude > maxDist * maxDist)
+                {
+                    if (config.PlaySound && audio != null) audio.Play(false);
+                    ShowToast("距离过远（超过 " + maxDist.ToString("0") + "m 绑定上限）", 2.0f);
+                    return;
+                }
+
+                if (alreadyBound)
+                {
+                    ShowToast(machineName + " 已绑定此箱（右键可解绑）", 1.8f);
+                    return;
+                }
+
+                bool autoActivated;
+                BindingOpResult res = sync.ToggleMachineChestBinding(entry.ObjectIndex, selectedChestId, out autoActivated);
+                int count = store.GetBoundChestCount(entry.ObjectIndex);
+
+                if (res == BindingOpResult.MachineFull)
+                {
+                    if (config.PlaySound && audio != null) audio.Play(false);
+                    ShowToast(machineName + " 已绑满 2/2 个箱子，请先右键解绑后再试", 2.2f);
+                }
+                else
+                {
+                    if (config.PlaySound && audio != null) audio.Play(true);
+                    string suffix = autoActivated ? "，箱子已自动激活为输入输出" : "";
+                    ShowToast("已绑定：" + machineName + "（" + count + "/2）" + suffix, 2.0f);
+                }
+
+                MarkHighlightsDirty();
+                PulseMachineBadge(entry.ObjectIndex);
+                PulseChestBadge(selectedChestId);
+            }
+            else if (rightClick)
+            {
+                if (!alreadyBound)
+                {
+                    if (config.PlaySound && audio != null) audio.Play(false);
+                    ShowToast(machineName + " 未与此箱子绑定", 1.6f);
+                    return;
+                }
+
+                bool dummy;
+                sync.ToggleMachineChestBinding(entry.ObjectIndex, selectedChestId, out dummy);
+                int count = store.GetBoundChestCount(entry.ObjectIndex);
+                if (config.PlaySound && audio != null) audio.Play(false);
+                ShowToast("已解绑：" + machineName + "（当前 " + count + "/2）", 1.8f);
+                MarkHighlightsDirty();
+                PulseMachineBadge(entry.ObjectIndex);
+                PulseChestBadge(selectedChestId);
+            }
+        }
+
+        private void HandleToggleKeyPressed()
+        {
+            Camera cam = GetMainCamera();
+            if (cam == null) return;
+
+            Ray ray = new Ray(cam.transform.position, cam.transform.forward);
+            CookingTable_Recipe_UI recipeUi = RaycastRecipeUi(ray);
+            if (recipeUi != null && recipeUi.Recipe != null)
+            {
+                ToggleRecipeUi(recipeUi);
+                return;
+            }
+
+            MachineEntry entry;
+            float machineDist;
+            if (RaycastMachine(ray, out entry, out machineDist))
+            {
+                ToggleMachine(entry);
+            }
+        }
+
+        private void ToggleRecipeUi(CookingTable_Recipe_UI recipeUi)
+        {
+            CookingTable table = registry.FindNearestTableForRecipe(recipeUi, 5.0f);
+            if (table == null || table.ObjectIndex == 0)
+            {
+                ShowToast("附近未找到匹配的烹饪锅/榨汁机", 2.0f);
+                return;
+            }
+
+            int currentBound;
+            int targetIndex = (int)recipeUi.Recipe.RecipeIndex;
+            bool binding = !(store.TryGetRecipeIndex(table.ObjectIndex, out currentBound) && currentBound == targetIndex);
+            int nextIndex = binding ? targetIndex : -1;
+
+            sync.SetRecipeBinding(table.ObjectIndex, nextIndex);
+            if (binding)
+                sync.SetMachineEnabled(table.ObjectIndex, (table is CookingTable_Juicer) ? MachineKind.Juicer : MachineKind.CookingPot, true);
+
+            if (config.PlaySound && audio != null)
+                audio.Play(binding);
+
+            string recipeName = recipeUi.Recipe.Result != null && recipeUi.Recipe.Result.settings_Inventory != null
+                ? recipeUi.Recipe.Result.settings_Inventory.DisplayName
+                : ("配方 #" + targetIndex);
+
+            ShowToast(binding
+                ? ("已绑定自动配方：" + recipeName)
+                : ("已取消自动配方：" + recipeName), 2.2f);
+            MarkHighlightsDirty();
+            nextHoverCheckTime = 0f;
+        }
+
+        private void ToggleMachine(MachineEntry entry)
+        {
+            bool current;
+            if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer)
+            {
+                bool ov;
+                current = !(store.TryGetOverride(entry.ObjectIndex, out ov) && !ov);
+            }
+            else
+            {
+                current = MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store);
+            }
+
+            bool next = !current;
+            sync.SetMachineEnabled(entry.ObjectIndex, entry.Kind, next);
+
+            if (config.PlaySound && audio != null)
+                audio.Play(next);
+
+            string name = MachineRegistry.GetDisplayName(entry.Kind);
+            ShowToast(name + "自动化：" + (next ? "已开启" : "已关闭"), 2.0f);
+            MarkHighlightsDirty();
+            PulseMachineBadge(entry.ObjectIndex);
+            nextHoverCheckTime = 0f;
+        }
+
+        private void UpdateTargetCard()
+        {
+            Camera cam = GetMainCamera();
+            if (cam == null) { HideCard(); return; }
+
+            Ray ray = new Ray(cam.transform.position, cam.transform.forward);
+            string keyHint = AutomationTheme.GetKeyDisplayName(config.GetMachineToggleKey());
+
+            // 1. 配方纸优先
+            CookingTable_Recipe_UI recipeUi = RaycastRecipeUi(ray);
+            if (recipeUi != null && recipeUi.Recipe != null)
+            {
+                CookingTable table = registry.FindNearestTableForRecipe(recipeUi, 5.0f);
+                if (table != null)
+                {
+                    int boundIdx;
+                    bool isBound = store.TryGetRecipeIndex(table.ObjectIndex, out boundIdx)
+                        && boundIdx == (int)recipeUi.Recipe.RecipeIndex;
+                    string rName = recipeUi.Recipe.Result != null && recipeUi.Recipe.Result.settings_Inventory != null
+                        ? recipeUi.Recipe.Result.settings_Inventory.DisplayName
+                        : "配方";
+                    ShowCard(
+                        EmbeddedTextures.GetSprite("icon_recipe"),
+                        "食谱 · " + rName,
+                        isBound ? "★ 已设为自动配方" : "未绑定",
+                        isBound ? AutomationTheme.InkGreen : AutomationTheme.InkMuted,
+                        "绑定后自动投入材料并在熟后自动盛出",
+                        IsLinkModeActive ? "连线模式中 · 请点击机器本体完成绑定" : ("[" + keyHint + "] 绑定/取消此配方   ·   [F7] 自动化中心"));
+                    return;
+                }
+            }
+
+            MachineEntry entry;
+            float machineDist;
+            bool hitMachine = RaycastMachine(ray, out entry, out machineDist);
+
+            Storage_Small chest;
+            float chestDist;
+            bool hitChest = RaycastChest(ray, out chest, out chestDist);
+
+            // 2. 箱子卡
+            if (hitChest && (!hitMachine || chestDist <= machineDist))
+            {
+                ChestRole role;
+                int boundCount;
+                MachineDiagnostics.EvaluateChest(chest, store, registry, out role, out boundCount, chestSummaryScratch);
+                string bindText = (boundCount == 0 || chestSummaryScratch.Count == 0)
+                    ? "尚未绑定任何机器"
+                    : ("已绑 " + boundCount + " 台：" + string.Join(" · ", chestSummaryScratch.ToArray()));
+                string hintText = IsLinkModeActive
+                    ? "当前正在连线模式 · 请左键机器绑定 / 右键解绑"
+                    : "打开箱子点击右侧 🔗 连线   ·   按住 [Shift] 看连线";
+
+                ShowCard(
+                    AutomationTheme.GetRoleIcon(role),
+                    "储物箱",
+                    AutomationTheme.GetRoleLabel(role),
+                    AutomationTheme.GetRoleColorOnParchment(role),
+                    bindText,
+                    hintText);
+                return;
+            }
+
+            // 3. 机器状态诊断卡
+            if (hitMachine)
+            {
+                MachineDiagnostic diag;
+                MachineDiagnostics.Evaluate(entry, config, store, out diag);
+                string title = MachineRegistry.GetDisplayName(entry.Kind) + "  (" + diag.BoundCount + "/2 箱)";
+                string hint;
+                if (IsLinkModeActive)
+                {
+                    bool boundHere = store.IsBound(entry.ObjectIndex, selectedChestId);
+                    hint = boundHere
+                        ? "[右键] 解绑此箱   ·   [Esc / Tab] 退出连线"
+                        : (diag.BoundCount >= WorldStateStore.MaxBoundChestsPerMachine
+                            ? "已满 2/2 箱 · 请先右键解绑其他箱"
+                            : "[左键] 绑定到此机器   ·   [Esc / Tab] 退出连线");
+                }
+                else
+                {
+                    hint = "[" + keyHint + "] 开关自动化   ·   按住 [Shift] 看连线   ·   [F7] 总览";
+                }
+
+                ShowCard(
+                    AutomationTheme.GetStatusIcon(diag.Level),
+                    title,
+                    diag.ShortStatus,
+                    AutomationTheme.GetStatusTextColorOnParchment(diag.Level),
+                    diag.Detail,
+                    hint);
+                return;
+            }
+
+            HideCard();
+        }
+
+        private void UpdateLinkLines()
+        {
+            Camera cam = GetMainCamera();
+            if (cam == null) return;
+            Vector3 camPos = cam.transform.position;
+            Vector3 camFwd = cam.transform.forward;
+
+            lineRenderer.BeginFrame();
+
+            bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            bool drawAll = IsLinkModeActive || shiftHeld;
+
+            if (!drawAll && config.AlwaysShowLinksOnHover)
+            {
+                Ray ray = new Ray(camPos, camFwd);
+                MachineEntry hoverM;
+                float md;
+                Storage_Small hoverC;
+                float cd;
+                if (RaycastMachine(ray, out hoverM, out md) && hoverM.Transform != null)
+                {
+                    DrawMachineLinks(hoverM);
+                }
+                else if (RaycastChest(ray, out hoverC, out cd) && hoverC != null)
+                {
+                    DrawChestLinks(hoverC);
+                }
+            }
+            else if (drawAll)
+            {
+                if (IsLinkModeActive && selectedChestRef != null)
+                {
+                    DrawLiveTether(camPos, camFwd);
+                }
+
+                Dictionary<uint, Storage_Small> chestMap = BuildChestLookup();
+                foreach (KeyValuePair<uint, MachineEntry> kv in registry.AllMachines)
+                {
+                    MachineEntry m = kv.Value;
+                    if (m.Transform == null) continue;
+                    if ((m.Transform.position - camPos).sqrMagnitude > LinkLineRangeSqr) continue;
+
+                    store.GetBoundChests(m.ObjectIndex, linkChestIdBuffer);
+                    for (int i = 0; i < linkChestIdBuffer.Count; i++)
+                    {
+                        uint cid = linkChestIdBuffer[i];
+                        Storage_Small ch;
+                        if (!chestMap.TryGetValue(cid, out ch) || ch == null) continue;
+                        ChestRole role = store.GetChestRole(cid);
+                        bool highlight = IsLinkModeActive && cid == selectedChestId;
+                        Color col = LinkLineRenderer.GetRoleLineColor(role);
+                        lineRenderer.DrawArc(
+                            ch.transform.position + new Vector3(0f, 0.55f, 0f),
+                            m.Transform.position + new Vector3(0f, 0.65f, 0f),
+                            col,
+                            highlight ? 0.055f : 0.036f,
+                            highlight);
+                    }
+                }
+            }
+
+            lineRenderer.EndFrame(camPos, camFwd);
+        }
+
+        private void DrawLiveTether(Vector3 camPos, Vector3 camFwd)
+        {
+            Vector3 start = selectedChestRef.transform.position + new Vector3(0f, 0.65f, 0f);
+            Ray ray = new Ray(camPos, camFwd);
+            MachineEntry m;
+            float d;
+            Vector3 end = camPos + camFwd * 3.2f;
+            Color col = AutomationTheme.LineBothColor;
+
+            if (RaycastMachine(ray, out m, out d) && m.Transform != null)
+            {
+                end = m.Transform.position + new Vector3(0f, 0.7f, 0f);
+                if (store.IsBound(m.ObjectIndex, selectedChestId))
+                    col = AutomationTheme.LineOutputColor;
+                else if (store.GetBoundChestCount(m.ObjectIndex) >= WorldStateStore.MaxBoundChestsPerMachine)
+                    col = AutomationTheme.LineDangerColor;
+                else
+                    col = new Color(1.0f, 0.90f, 0.35f, 0.98f);
+            }
+
+            lineRenderer.DrawArc(start, end, col, 0.055f, true);
+        }
+
+        private void DrawMachineLinks(MachineEntry m)
+        {
+            Dictionary<uint, Storage_Small> chestMap = BuildChestLookup();
+            store.GetBoundChests(m.ObjectIndex, linkChestIdBuffer);
+            for (int i = 0; i < linkChestIdBuffer.Count; i++)
+            {
+                uint cid = linkChestIdBuffer[i];
+                Storage_Small ch;
+                if (!chestMap.TryGetValue(cid, out ch) || ch == null) continue;
+                Color col = LinkLineRenderer.GetRoleLineColor(store.GetChestRole(cid));
+                lineRenderer.DrawArc(
+                    ch.transform.position + new Vector3(0f, 0.55f, 0f),
+                    m.Transform.position + new Vector3(0f, 0.65f, 0f),
+                    col, 0.04f, false);
+            }
+        }
+
+        private void DrawChestLinks(Storage_Small chest)
+        {
+            store.CollectMachinesBoundToChest(chest.ObjectIndex, linkChestIdBuffer);
+            Color col = LinkLineRenderer.GetRoleLineColor(store.GetChestRole(chest.ObjectIndex));
+            Vector3 cPos = chest.transform.position + new Vector3(0f, 0.55f, 0f);
+            for (int i = 0; i < linkChestIdBuffer.Count; i++)
+            {
+                MachineEntry m;
+                if (!registry.TryGetMachine(linkChestIdBuffer[i], out m) || m.Transform == null) continue;
+                lineRenderer.DrawArc(cPos, m.Transform.position + new Vector3(0f, 0.65f, 0f), col, 0.04f, false);
+            }
+        }
+
+        private static Dictionary<uint, Storage_Small> BuildChestLookup()
+        {
+            Dictionary<uint, Storage_Small> map = new Dictionary<uint, Storage_Small>();
+            List<Storage_Small> all = StorageManager.allStorages;
+            if (all == null) return map;
+            for (int i = 0; i < all.Count; i++)
+            {
+                Storage_Small c = all[i];
+                if (c != null && c.ObjectIndex != 0)
+                    map[c.ObjectIndex] = c;
+            }
+            return map;
+        }
+
         private void UpdateBillboardRotations()
         {
             Camera cam = GetMainCamera();
@@ -227,23 +709,15 @@ namespace RaftAutomation.Ui
             Quaternion camRot = cam.transform.rotation;
             Vector3 camPos = cam.transform.position;
             float now = Time.unscaledTime;
-            bool inBindMode = selectedChestId != 0;
 
             foreach (KeyValuePair<CookingTable_Recipe_UI, BadgeVisual> kv in highlightBadges)
-            {
                 UpdateProximityBadge(kv.Value, camPos, camRot, now, false);
-            }
 
             foreach (KeyValuePair<uint, BadgeVisual> kv in machineBadges)
-            {
-                UpdateProximityBadge(kv.Value, camPos, camRot, now, inBindMode);
-            }
+                UpdateProximityBadge(kv.Value, camPos, camRot, now, IsLinkModeActive);
 
             foreach (KeyValuePair<uint, BadgeVisual> kv in chestBadges)
-            {
-                bool forceShow = inBindMode && kv.Key == selectedChestId;
-                UpdateProximityBadge(kv.Value, camPos, camRot, now, forceShow);
-            }
+                UpdateProximityBadge(kv.Value, camPos, camRot, now, IsLinkModeActive && kv.Key == selectedChestId);
         }
 
         private static void UpdateProximityBadge(
@@ -271,7 +745,6 @@ namespace RaftAutomation.Ui
                     visual.Armed = false;
                     visual.HideAtTime = now + BadgeShowDuration;
                 }
-
                 visible = (now < visual.HideAtTime) && (distSqr <= BadgeRearmDistSqr);
             }
 
@@ -279,261 +752,6 @@ namespace RaftAutomation.Ui
                 go.SetActive(visible);
             if (visible)
                 go.transform.rotation = camRot;
-        }
-
-        private void HandleToggleAttempt()
-        {
-            Camera cam = GetMainCamera();
-            if (cam == null) return;
-
-            Ray ray = new Ray(cam.transform.position, cam.transform.forward);
-            CookingTable_Recipe_UI recipeUi = RaycastRecipeUi(ray);
-            if (recipeUi != null && recipeUi.Recipe != null)
-            {
-                suppressUseItemThisFrame = true;
-                ToggleRecipeUi(recipeUi);
-                return;
-            }
-
-            MachineEntry entry;
-            float machineDist;
-            bool hitMachine = RaycastMachine(ray, out entry, out machineDist);
-
-            Storage_Small chest;
-            float chestDist;
-            bool hitChest = RaycastChest(ray, out chest, out chestDist);
-
-            if (selectedChestId != 0)
-            {
-                if (hitMachine && (!hitChest || machineDist <= chestDist + 0.1f))
-                {
-                    suppressUseItemThisFrame = true;
-                    HandleBindMachineClick(entry);
-                    return;
-                }
-
-                if (hitChest)
-                {
-                    suppressUseItemThisFrame = true;
-                    if (chest.ObjectIndex == selectedChestId)
-                    {
-                        ExitBindMode(true);
-                        if (config.PlaySound) audio.Play(false);
-                        ShowToast("⚙ 已取消箱子绑定", 1.8f);
-                    }
-                    else
-                    {
-                        selectedChestId = chest.ObjectIndex;
-                        selectedChestRef = chest;
-                        if (config.PlaySound) audio.Play(true);
-                        ShowToast("⚙ 已切换箱子，请 Shift+右键 点 1 台机器完成绑定（Esc 取消）", 2.4f);
-                        MarkHighlightsDirty();
-                    }
-                    return;
-                }
-
-                suppressUseItemThisFrame = true;
-                ExitBindMode(true);
-                if (config.PlaySound) audio.Play(false);
-                ShowToast("⚙ 已取消箱子绑定", 1.8f);
-                return;
-            }
-
-            if (hitChest && (!hitMachine || chestDist <= machineDist))
-            {
-                suppressUseItemThisFrame = true;
-                selectedChestId = chest.ObjectIndex;
-                selectedChestRef = chest;
-                if (config.PlaySound) audio.Play(true);
-                ShowToast("⚙ 已选中箱子，请 Shift+右键 点 1 台机器完成绑定/解绑（Esc 取消）", 2.4f);
-                MarkHighlightsDirty();
-                return;
-            }
-
-            if (hitMachine)
-            {
-                suppressUseItemThisFrame = true;
-                ToggleMachine(entry);
-            }
-        }
-
-        private void HandleBindMachineClick(MachineEntry entry)
-        {
-            if (selectedChestRef == null || selectedChestId == 0)
-            {
-                ExitBindMode(true);
-                return;
-            }
-
-            uint boundChestId = selectedChestId;
-            float maxDist = config.MaxBindDistance;
-            if (entry.Transform != null && (entry.Transform.position - selectedChestRef.transform.position).sqrMagnitude > maxDist * maxDist)
-            {
-                if (config.PlaySound) audio.Play(false);
-                ShowToast("距离过远（超过 " + maxDist.ToString("0") + "m 绑定上限），已退出绑定", 2.2f);
-                ExitBindMode(true);
-                return;
-            }
-
-            bool autoActivated;
-            BindingOpResult res = sync.ToggleMachineChestBinding(entry.ObjectIndex, boundChestId, out autoActivated);
-            string machineName = MachineRegistry.GetDisplayName(entry.Kind);
-            int count = store.GetBoundChestCount(entry.ObjectIndex);
-
-            if (res == BindingOpResult.MachineFull)
-            {
-                if (config.PlaySound) audio.Play(false);
-                ShowToast("✕ " + machineName + " 已绑满 2 个箱子，请先解绑后再试", 2.4f);
-            }
-            else if (res == BindingOpResult.Unbound)
-            {
-                if (config.PlaySound) audio.Play(false);
-                ShowToast("⚙ 已解绑：" + machineName + "（当前 " + count + "/2）", 2.0f);
-            }
-            else
-            {
-                if (config.PlaySound) audio.Play(true);
-                string suffix = autoActivated ? "，箱子已自动设为输入输出" : "";
-                ShowToast("★ 已绑定：" + machineName + "（" + count + "/2）" + suffix, 2.2f);
-            }
-
-            ExitBindMode(true);
-            PulseMachineBadge(entry.ObjectIndex);
-            PulseChestBadge(boundChestId);
-        }
-
-        private void ToggleRecipeUi(CookingTable_Recipe_UI recipeUi)
-        {
-            CookingTable table = registry.FindNearestTableForRecipe(recipeUi, 5.0f);
-            if (table == null || table.ObjectIndex == 0)
-            {
-                ShowToast("附近未找到匹配的烹饪锅/榨汁机", 2.0f);
-                return;
-            }
-
-            int currentBound;
-            int targetIndex = (int)recipeUi.Recipe.RecipeIndex;
-
-            bool binding = !(store.TryGetRecipeIndex(table.ObjectIndex, out currentBound) && currentBound == targetIndex);
-            int nextIndex = binding ? targetIndex : -1;
-
-            sync.SetRecipeBinding(table.ObjectIndex, nextIndex);
-            if (binding)
-                sync.SetMachineEnabled(table.ObjectIndex, (table is CookingTable_Juicer) ? MachineKind.Juicer : MachineKind.CookingPot, true);
-
-            if (config.PlaySound)
-                audio.Play(binding);
-
-            string recipeName = recipeUi.Recipe.Result != null && recipeUi.Recipe.Result.settings_Inventory != null
-                ? recipeUi.Recipe.Result.settings_Inventory.DisplayName
-                : ("配方 #" + targetIndex);
-
-            ShowToast(binding
-                ? ("⚙ 已绑定自动配方：" + recipeName)
-                : ("⚙ 已取消自动配方：" + recipeName), 2.2f);
-            MarkHighlightsDirty();
-        }
-
-        private void ToggleMachine(MachineEntry entry)
-        {
-            if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer)
-            {
-                int r;
-                if (!store.TryGetRecipeIndex(entry.ObjectIndex, out r) || r < 0)
-                {
-                    if (config.PlaySound) audio.Play(false);
-                    ShowToast("请先按住 Shift+右键 点击想要自动制作的配方纸", 2.4f);
-                    return;
-                }
-            }
-
-            bool current = MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store);
-            bool next = !current;
-            sync.SetMachineEnabled(entry.ObjectIndex, entry.Kind, next);
-
-            if (config.PlaySound)
-                audio.Play(next);
-
-            string name = MachineRegistry.GetDisplayName(entry.Kind);
-            ShowToast("⚙ " + name + " 自动化：" + (next ? "已开启" : "已关闭"), 2.0f);
-            MarkHighlightsDirty();
-            PulseMachineBadge(entry.ObjectIndex);
-        }
-
-        private void UpdateBindModePrompt()
-        {
-            Camera cam = GetMainCamera();
-            if (cam == null) { HideHud(); return; }
-
-            Ray ray = new Ray(cam.transform.position, cam.transform.forward);
-            MachineEntry entry;
-            float mDist;
-            if (RaycastMachine(ray, out entry, out mDist))
-            {
-                string name = MachineRegistry.GetDisplayName(entry.Kind);
-                int count = store.GetBoundChestCount(entry.ObjectIndex);
-                if (store.IsBound(entry.ObjectIndex, selectedChestId))
-                    ShowHud("单次绑定 | Shift+右键 解绑 " + name + "（当前 " + count + "/2，完成后退出）");
-                else if (count >= WorldStateStore.MaxBoundChestsPerMachine)
-                    ShowHud("单次绑定 | " + name + " 已满 2/2，请先解绑其他箱子");
-                else
-                    ShowHud("单次绑定 | Shift+右键 绑定到 " + name + "（当前 " + count + "/2，完成后退出）");
-                return;
-            }
-
-            ShowHud("单次绑定中：Shift+右键 点 1 台机器完成绑定 | 点原箱/空处或 Esc 取消");
-        }
-
-        private void UpdateHoverPrompt()
-        {
-            Camera cam = GetMainCamera();
-            if (cam == null) { HideHud(); return; }
-
-            Ray ray = new Ray(cam.transform.position, cam.transform.forward);
-            CookingTable_Recipe_UI recipeUi = RaycastRecipeUi(ray);
-            if (recipeUi != null && recipeUi.Recipe != null)
-            {
-                CookingTable table = registry.FindNearestTableForRecipe(recipeUi, 5.0f);
-                if (table != null)
-                {
-                    int boundIdx;
-                    bool isBound = store.TryGetRecipeIndex(table.ObjectIndex, out boundIdx)
-                        && boundIdx == (int)recipeUi.Recipe.RecipeIndex;
-                    string rName = recipeUi.Recipe.Result != null && recipeUi.Recipe.Result.settings_Inventory != null
-                        ? recipeUi.Recipe.Result.settings_Inventory.DisplayName
-                        : "配方";
-                    ShowHud(isBound
-                        ? ("[右键] 取消自动配方：" + rName)
-                        : ("[右键] 绑定自动配方：" + rName));
-                    return;
-                }
-            }
-
-            MachineEntry entry;
-            float machineDist;
-            bool hitMachine = RaycastMachine(ray, out entry, out machineDist);
-
-            Storage_Small chest;
-            float chestDist;
-            bool hitChest = RaycastChest(ray, out chest, out chestDist);
-
-            if (hitChest && (!hitMachine || chestDist <= machineDist))
-            {
-                string roleLabel = GetChestRoleLabel(store.GetChestRole(chest.ObjectIndex));
-                ShowHud("[右键] 选中箱子绑定机器（当前状态：" + roleLabel + "）");
-                return;
-            }
-
-            if (hitMachine)
-            {
-                bool enabled = MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store);
-                string name = MachineRegistry.GetDisplayName(entry.Kind);
-                int boundCount = store.GetBoundChestCount(entry.ObjectIndex);
-                ShowHud("[右键] " + name + "自动化（" + (enabled ? "开启" : "关闭") + " | 绑箱 " + boundCount + "/2）");
-                return;
-            }
-
-            HideHud();
         }
 
         private CookingTable_Recipe_UI RaycastRecipeUi(Ray ray)
@@ -602,7 +820,6 @@ namespace RaftAutomation.Ui
                 chest = cand;
                 found = true;
             }
-
             return found;
         }
 
@@ -614,7 +831,6 @@ namespace RaftAutomation.Ui
             if (count <= 0) return false;
 
             bool found = false;
-
             for (int i = 0; i < count; i++)
             {
                 RaycastHit hit = hitBuffer[i];
@@ -628,7 +844,6 @@ namespace RaftAutomation.Ui
                     found = true;
                 }
             }
-
             return found;
         }
 
@@ -747,23 +962,22 @@ namespace RaftAutomation.Ui
             foreach (CookingTable_Recipe_UI ui in desiredHighlighted)
             {
                 if (!highlightBadges.ContainsKey(ui))
-                    highlightBadges[ui] = CreateWorldBadge(ui.transform, new Vector3(0f, 0.24f, 0f), "★ 自动配方",
-                        new Color(0.95f, 0.72f, 0.12f, 0.94f), new Color(0.12f, 0.08f, 0.02f, 1f), 170f, 40f);
+                    highlightBadges[ui] = CreateWorldBadge(ui.transform, new Vector3(0f, 0.24f, 0f),
+                        EmbeddedTextures.GetSprite("icon_recipe"), "自动配方", AutomationTheme.GoldLabel, false);
             }
         }
 
         private void SyncMachineBadges()
         {
             desiredMachines.Clear();
-            bool inBindMode = selectedChestId != 0;
 
-            if (config.Enabled && (config.ShowMachineBadges || inBindMode))
+            if (config.Enabled && (config.ShowMachineBadges || IsLinkModeActive))
             {
                 foreach (KeyValuePair<uint, MachineEntry> kv in registry.AllMachines)
                 {
                     MachineEntry entry = kv.Value;
                     if (entry.Component == null || entry.Transform == null) continue;
-                    if (inBindMode)
+                    if (IsLinkModeActive)
                     {
                         desiredMachines.Add(entry.ObjectIndex);
                     }
@@ -798,51 +1012,41 @@ namespace RaftAutomation.Ui
                 MachineEntry entry;
                 if (!registry.TryGetMachine(id, out entry) || entry.Transform == null) continue;
 
+                Sprite icon;
                 string text;
-                Color bgColor;
                 Color textColor;
+                bool activeBg = false;
                 int boundCount = store.GetBoundChestCount(id);
 
-                if (inBindMode)
+                if (IsLinkModeActive)
                 {
                     if (store.IsBound(id, selectedChestId))
                     {
-                        text = "★ 已绑定 (" + boundCount + "/2)";
-                        bgColor = new Color(0.14f, 0.45f, 0.24f, 0.94f);
-                        textColor = Color.white;
+                        icon = EmbeddedTextures.GetSprite("icon_link");
+                        text = "已连 (" + boundCount + "/2)";
+                        textColor = AutomationTheme.EmeraldBright;
+                        activeBg = true;
                     }
                     else if (boundCount >= WorldStateStore.MaxBoundChestsPerMachine)
                     {
-                        text = "✕ 已满 (2/2)";
-                        bgColor = new Color(0.48f, 0.16f, 0.16f, 0.92f);
-                        textColor = Color.white;
+                        icon = EmbeddedTextures.GetSprite("icon_status_err");
+                        text = "已满 (2/2)";
+                        textColor = AutomationTheme.CrimsonBright;
                     }
                     else
                     {
-                        text = "○ 可绑定 (" + boundCount + "/2)";
-                        bgColor = new Color(0.16f, 0.24f, 0.34f, 0.92f);
-                        textColor = new Color(0.92f, 0.95f, 1f, 1f);
+                        icon = EmbeddedTextures.GetSprite("icon_gear");
+                        text = "可连 (" + boundCount + "/2)";
+                        textColor = AutomationTheme.GoldLabel;
                     }
-                }
-                else if (boundCount == 0)
-                {
-                    text = "⚙ 未绑箱";
-                    bgColor = new Color(0.28f, 0.20f, 0.10f, 0.90f);
-                    textColor = new Color(1.0f, 0.72f, 0.28f, 1f);
-                }
-                else if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer)
-                {
-                    int rIdx;
-                    bool hasRecipe = store.TryGetRecipeIndex(id, out rIdx) && rIdx >= 0;
-                    text = hasRecipe ? "⚙ 自动中" : "⚙ 自动盛出";
-                    bgColor = new Color(0.12f, 0.18f, 0.24f, 0.90f);
-                    textColor = hasRecipe ? new Color(0.98f, 0.85f, 0.40f, 1f) : new Color(0.65f, 0.90f, 1.0f, 1f);
                 }
                 else
                 {
-                    text = "⚙ 自动中";
-                    bgColor = new Color(0.12f, 0.18f, 0.24f, 0.90f);
-                    textColor = new Color(0.98f, 0.85f, 0.40f, 1f);
+                    MachineDiagnostic diag;
+                    MachineDiagnostics.Evaluate(entry, config, store, out diag);
+                    icon = AutomationTheme.GetStatusIcon(diag.Level);
+                    text = diag.ShortStatus;
+                    textColor = AutomationTheme.GetStatusTextColorOnDark(diag.Level);
                 }
 
                 BadgeVisual visual;
@@ -850,12 +1054,12 @@ namespace RaftAutomation.Ui
                 {
                     Vector3 worldPos = ComputeTransformBadgePosition(entry.Transform);
                     Vector3 localOffset = entry.Transform.InverseTransformPoint(worldPos);
-                    visual = CreateWorldBadge(entry.Transform, localOffset, text, bgColor, textColor, 166f, 34f);
+                    visual = CreateWorldBadge(entry.Transform, localOffset, icon, text, textColor, activeBg);
                     machineBadges[id] = visual;
                 }
                 else
                 {
-                    UpdateWorldBadge(visual, text, bgColor, textColor);
+                    UpdateWorldBadge(visual, icon, text, textColor, activeBg);
                 }
             }
         }
@@ -866,7 +1070,7 @@ namespace RaftAutomation.Ui
             List<Storage_Small> all = StorageManager.allStorages;
             Dictionary<uint, Storage_Small> chestLookup = null;
 
-            if (config.Enabled && (config.ShowMachineBadges || selectedChestId != 0) && all != null)
+            if (config.Enabled && (config.ShowMachineBadges || IsLinkModeActive) && all != null)
             {
                 chestLookup = new Dictionary<uint, Storage_Small>(all.Count);
                 for (int i = 0; i < all.Count; i++)
@@ -906,63 +1110,24 @@ namespace RaftAutomation.Ui
                 Storage_Small chest;
                 if (!chestLookup.TryGetValue(cid, out chest) || chest == null) continue;
 
-                string text;
-                Color bgColor;
-                Color textColor = Color.white;
-
-                if (cid == selectedChestId)
-                {
-                    text = "★ 选中箱子";
-                    bgColor = new Color(0.68f, 0.48f, 0.10f, 0.95f);
-                }
-                else
-                {
-                    ChestRole role = store.GetChestRole(cid);
-                    switch (role)
-                    {
-                        case ChestRole.Input:
-                            text = "⬇ 输入";
-                            bgColor = new Color(0.15f, 0.36f, 0.62f, 0.90f);
-                            break;
-                        case ChestRole.Output:
-                            text = "⬆ 输出";
-                            bgColor = new Color(0.15f, 0.46f, 0.28f, 0.90f);
-                            break;
-                        case ChestRole.InputOutput:
-                            text = "⇅ 输入输出";
-                            bgColor = new Color(0.55f, 0.42f, 0.12f, 0.90f);
-                            break;
-                        default:
-                            text = "⏸ 已停用";
-                            bgColor = new Color(0.24f, 0.26f, 0.29f, 0.88f);
-                            textColor = new Color(0.82f, 0.84f, 0.86f, 1f);
-                            break;
-                    }
-                }
+                ChestRole role = store.GetChestRole(cid);
+                bool isSelected = (cid == selectedChestId);
+                Sprite icon = isSelected ? EmbeddedTextures.GetSprite("icon_link") : AutomationTheme.GetRoleIcon(role);
+                string text = isSelected ? "连线源箱" : AutomationTheme.GetRoleLabel(role);
+                Color textColor = isSelected ? AutomationTheme.GoldLabel : AutomationTheme.CreamText;
 
                 BadgeVisual visual;
                 if (!chestBadges.TryGetValue(cid, out visual) || visual == null || visual.Root == null)
                 {
                     Vector3 worldPos = ComputeTransformBadgePosition(chest.transform);
                     Vector3 localOffset = chest.transform.InverseTransformPoint(worldPos);
-                    visual = CreateWorldBadge(chest.transform, localOffset, text, bgColor, textColor, 148f, 32f);
+                    visual = CreateWorldBadge(chest.transform, localOffset, icon, text, textColor, isSelected);
                     chestBadges[cid] = visual;
                 }
                 else
                 {
-                    UpdateWorldBadge(visual, text, bgColor, textColor);
+                    UpdateWorldBadge(visual, icon, text, textColor, isSelected);
                 }
-            }
-        }
-
-        private static string GetChestRoleLabel(ChestRole role)
-        {
-            switch (role)
-            {
-                case ChestRole.Input: return "输入";
-                case ChestRole.Output: return "输出";
-                case ChestRole.InputOutput: return "输入输出";
-                default: return "普通";
             }
         }
 
@@ -982,11 +1147,13 @@ namespace RaftAutomation.Ui
             return tr.position + new Vector3(0f, 1.25f, 0f);
         }
 
-        private static void UpdateWorldBadge(BadgeVisual visual, string text, Color bgColor, Color textColor)
+        private static void UpdateWorldBadge(BadgeVisual visual, Sprite icon, string text, Color textColor, bool activeBg)
         {
             if (visual == null) return;
-            if (visual.Bg != null && visual.Bg.color != bgColor)
-                visual.Bg.color = bgColor;
+            if (visual.Bg != null)
+                AutomationTheme.ApplyBtnBg(visual.Bg, activeBg);
+            if (visual.Icon != null && icon != null && visual.Icon.sprite != icon)
+                visual.Icon.sprite = icon;
             if (visual.Label != null)
             {
                 if (visual.Label.text != text) visual.Label.text = text;
@@ -997,39 +1164,45 @@ namespace RaftAutomation.Ui
         private static BadgeVisual CreateWorldBadge(
             Transform parent,
             Vector3 localOffset,
+            Sprite icon,
             string text,
-            Color bgColor,
             Color textColor,
-            float width,
-            float height)
+            bool activeBg)
         {
             GameObject root = new GameObject("RaftAutomation_WorldBadge");
             root.transform.SetParent(parent, false);
             root.transform.localPosition = localOffset;
             root.transform.localRotation = Quaternion.identity;
-            root.transform.localScale = new Vector3(0.0028f, 0.0028f, 0.0028f);
+            root.transform.localScale = new Vector3(0.0026f, 0.0026f, 0.0026f);
 
             Canvas canvas = root.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.WorldSpace;
 
             RectTransform rt = root.GetComponent<RectTransform>();
-            rt.sizeDelta = new Vector2(width, height);
+            rt.sizeDelta = new Vector2(158f, 42f);
 
             Image bg = root.AddComponent<Image>();
-            bg.color = bgColor;
+            AutomationTheme.ApplyBtnBg(bg, activeBg);
             bg.raycastTarget = false;
+
+            GameObject icoGo = new GameObject("Icon");
+            icoGo.transform.SetParent(root.transform, false);
+            RectTransform irt = icoGo.AddComponent<RectTransform>();
+            irt.anchoredPosition = new Vector2(-52f, 0f);
+            irt.sizeDelta = new Vector2(28f, 28f);
+            Image icoImg = icoGo.AddComponent<Image>();
+            icoImg.sprite = icon;
+            icoImg.raycastTarget = false;
 
             GameObject textGo = new GameObject("Label");
             textGo.transform.SetParent(root.transform, false);
             RectTransform trt = textGo.AddComponent<RectTransform>();
-            trt.anchorMin = Vector2.zero;
-            trt.anchorMax = Vector2.one;
-            trt.offsetMin = Vector2.zero;
-            trt.offsetMax = Vector2.zero;
+            trt.anchoredPosition = new Vector2(16f, 0f);
+            trt.sizeDelta = new Vector2(106f, 32f);
 
             Text label = textGo.AddComponent<Text>();
-            label.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            label.fontSize = 20;
+            label.font = AutomationTheme.GetUiFont();
+            label.fontSize = 18;
             label.fontStyle = FontStyle.Bold;
             label.alignment = TextAnchor.MiddleCenter;
             label.color = textColor;
@@ -1037,76 +1210,214 @@ namespace RaftAutomation.Ui
             label.raycastTarget = false;
 
             root.SetActive(false);
-            return new BadgeVisual { Root = root, Bg = bg, Label = label };
+            return new BadgeVisual { Root = root, Bg = bg, Icon = icoImg, Label = label };
         }
 
-        private void ShowToast(string msg, float seconds)
+        private void EnsureCardUi()
         {
-            toastMsg = msg;
-            toastExpireTime = Time.unscaledTime + seconds;
-            ShowHud(msg);
-        }
+            if (cardRoot != null) return;
+            Font font = AutomationTheme.GetUiFont();
 
-        private void EnsureHud()
-        {
-            if (hudRoot != null) return;
+            cardRoot = new GameObject("RaftAutomation_TargetCard");
+            Object.DontDestroyOnLoad(cardRoot);
 
-            hudRoot = new GameObject("RaftAutomation_HudPrompt");
-            Object.DontDestroyOnLoad(hudRoot);
-
-            Canvas canvas = hudRoot.AddComponent<Canvas>();
+            Canvas canvas = cardRoot.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 150;
+            canvas.sortingOrder = 148;
 
-            CanvasScaler scaler = hudRoot.AddComponent<CanvasScaler>();
+            CanvasScaler scaler = cardRoot.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+
+            GameObject box = new GameObject("Card");
+            box.transform.SetParent(cardRoot.transform, false);
+            RectTransform brt = box.AddComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0.5f, 0.19f);
+            brt.anchorMax = new Vector2(0.5f, 0.19f);
+            brt.pivot = new Vector2(0.5f, 0.5f);
+            brt.sizeDelta = new Vector2(450f, 108f);
+
+            Image bg = box.AddComponent<Image>();
+            AutomationTheme.ApplyCardBg(bg);
+            bg.raycastTarget = false;
+
+            GameObject icoGo = new GameObject("Icon");
+            icoGo.transform.SetParent(box.transform, false);
+            RectTransform irt = icoGo.AddComponent<RectTransform>();
+            irt.anchoredPosition = new Vector2(-180f, 14f);
+            irt.sizeDelta = new Vector2(42f, 42f);
+            cardIcon = icoGo.AddComponent<Image>();
+            cardIcon.raycastTarget = false;
+
+            cardTitle = CreateOverlayText(box.transform, font, 19, FontStyle.Bold,
+                AutomationTheme.InkDark, new Vector2(-28f, 24f), new Vector2(236f, 28f), TextAnchor.MiddleLeft);
+
+            cardStatus = CreateOverlayText(box.transform, font, 17, FontStyle.Bold,
+                AutomationTheme.InkGreen, new Vector2(142f, 24f), new Vector2(118f, 28f), TextAnchor.MiddleRight);
+
+            cardDetail = CreateOverlayText(box.transform, font, 14, FontStyle.Normal,
+                AutomationTheme.InkMuted, new Vector2(22f, -3f), new Vector2(342f, 26f), TextAnchor.MiddleLeft);
+
+            cardHint = CreateOverlayText(box.transform, font, 13, FontStyle.Bold,
+                AutomationTheme.InkDark, new Vector2(0f, -31f), new Vector2(404f, 24f), TextAnchor.MiddleCenter);
+
+            cardRoot.SetActive(false);
+        }
+
+        private void ShowCard(Sprite icon, string title, string status, Color statusColor, string detail, string hint)
+        {
+            EnsureCardUi();
+            if (cardIcon != null && icon != null) cardIcon.sprite = icon;
+            if (cardTitle != null) cardTitle.text = title;
+            if (cardStatus != null)
+            {
+                cardStatus.text = status;
+                cardStatus.color = statusColor;
+            }
+            if (cardDetail != null) cardDetail.text = detail;
+            if (cardHint != null) cardHint.text = hint;
+            if (!cardRoot.activeSelf) cardRoot.SetActive(true);
+        }
+
+        private void HideCard()
+        {
+            if (cardRoot != null && cardRoot.activeSelf)
+                cardRoot.SetActive(false);
+        }
+
+        private void UpdateBannerUi()
+        {
+            EnsureBannerUi();
+            ChestRole role = selectedChestId != 0 ? store.GetChestRole(selectedChestId) : ChestRole.None;
+            if (bannerText != null)
+            {
+                bannerText.text = "3D 连线绑定中（来源箱：" + AutomationTheme.GetRoleLabel(role)
+                    + "）   |   左键 绑定机器   ·   右键 解绑机器   ·   Esc / Tab 退出";
+            }
+            if (!bannerRoot.activeSelf)
+                bannerRoot.SetActive(true);
+        }
+
+        private void EnsureBannerUi()
+        {
+            if (bannerRoot != null) return;
+            Font font = AutomationTheme.GetUiFont();
+
+            bannerRoot = new GameObject("RaftAutomation_LinkBanner");
+            Object.DontDestroyOnLoad(bannerRoot);
+
+            Canvas canvas = bannerRoot.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 155;
+
+            CanvasScaler scaler = bannerRoot.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
 
             GameObject box = new GameObject("Box");
-            box.transform.SetParent(hudRoot.transform, false);
+            box.transform.SetParent(bannerRoot.transform, false);
             RectTransform brt = box.AddComponent<RectTransform>();
-            brt.anchorMin = new Vector2(0.5f, 0.28f);
-            brt.anchorMax = new Vector2(0.5f, 0.28f);
+            brt.anchorMin = new Vector2(0.5f, 0.92f);
+            brt.anchorMax = new Vector2(0.5f, 0.92f);
             brt.pivot = new Vector2(0.5f, 0.5f);
-            brt.sizeDelta = new Vector2(480f, 38f);
+            brt.sizeDelta = new Vector2(740f, 52f);
 
-            hudBg = box.AddComponent<Image>();
-            hudBg.color = new Color(0.08f, 0.1f, 0.12f, 0.82f);
-            hudBg.raycastTarget = false;
+            Image bg = box.AddComponent<Image>();
+            AutomationTheme.ApplyBannerBg(bg);
+            bg.raycastTarget = false;
 
+            GameObject icoGo = new GameObject("Icon");
+            icoGo.transform.SetParent(box.transform, false);
+            RectTransform irt = icoGo.AddComponent<RectTransform>();
+            irt.anchoredPosition = new Vector2(-334f, 0f);
+            irt.sizeDelta = new Vector2(30f, 30f);
+            bannerIcon = icoGo.AddComponent<Image>();
+            bannerIcon.sprite = EmbeddedTextures.GetSprite("icon_link");
+            bannerIcon.raycastTarget = false;
+
+            bannerText = CreateOverlayText(box.transform, font, 17, FontStyle.Bold,
+                AutomationTheme.GoldLabel, new Vector2(18f, 0f), new Vector2(666f, 36f), TextAnchor.MiddleCenter);
+
+            bannerRoot.SetActive(false);
+        }
+
+        private void HideBanner()
+        {
+            if (bannerRoot != null && bannerRoot.activeSelf)
+                bannerRoot.SetActive(false);
+        }
+
+        private void ShowToast(string msg, float seconds)
+        {
+            EnsureToastUi();
+            toastExpireTime = Time.unscaledTime + seconds;
+            if (toastText != null) toastText.text = msg;
+            if (!toastRoot.activeSelf) toastRoot.SetActive(true);
+        }
+
+        private void EnsureToastUi()
+        {
+            if (toastRoot != null) return;
+            Font font = AutomationTheme.GetUiFont();
+
+            toastRoot = new GameObject("RaftAutomation_Toast");
+            Object.DontDestroyOnLoad(toastRoot);
+
+            Canvas canvas = toastRoot.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 156;
+
+            CanvasScaler scaler = toastRoot.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+
+            GameObject box = new GameObject("Box");
+            box.transform.SetParent(toastRoot.transform, false);
+            RectTransform brt = box.AddComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0.5f, 0.84f);
+            brt.anchorMax = new Vector2(0.5f, 0.84f);
+            brt.pivot = new Vector2(0.5f, 0.5f);
+            brt.sizeDelta = new Vector2(540f, 44f);
+
+            Image bg = box.AddComponent<Image>();
+            AutomationTheme.ApplyBannerBg(bg);
+            bg.raycastTarget = false;
+
+            toastText = CreateOverlayText(box.transform, font, 16, FontStyle.Bold,
+                AutomationTheme.CreamText, Vector2.zero, new Vector2(500f, 32f), TextAnchor.MiddleCenter);
+
+            toastRoot.SetActive(false);
+        }
+
+        private void HideToast()
+        {
+            if (toastRoot != null && toastRoot.activeSelf)
+                toastRoot.SetActive(false);
+        }
+
+        private static Text CreateOverlayText(
+            Transform parent,
+            Font font,
+            int fontSize,
+            FontStyle style,
+            Color color,
+            Vector2 pos,
+            Vector2 size,
+            TextAnchor align)
+        {
             GameObject tgo = new GameObject("Text");
-            tgo.transform.SetParent(box.transform, false);
+            tgo.transform.SetParent(parent, false);
             RectTransform trt = tgo.AddComponent<RectTransform>();
-            trt.anchorMin = Vector2.zero;
-            trt.anchorMax = Vector2.one;
-            trt.offsetMin = new Vector2(10f, 0f);
-            trt.offsetMax = new Vector2(-10f, 0f);
-
-            hudText = tgo.AddComponent<Text>();
-            hudText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            hudText.fontSize = 18;
-            hudText.alignment = TextAnchor.MiddleCenter;
-            hudText.color = new Color(0.98f, 0.92f, 0.65f, 1f);
-            hudText.raycastTarget = false;
-        }
-
-        private void ShowHud(string msg)
-        {
-            EnsureHud();
-            if (!hudRoot.activeSelf)
-                hudRoot.SetActive(true);
-            if (lastHudMsg != msg)
-            {
-                lastHudMsg = msg;
-                hudText.text = msg;
-            }
-        }
-
-        private void HideHud()
-        {
-            if (hudRoot != null && hudRoot.activeSelf)
-                hudRoot.SetActive(false);
-            lastHudMsg = "";
+            trt.anchoredPosition = pos;
+            trt.sizeDelta = size;
+            Text t = tgo.AddComponent<Text>();
+            t.font = font;
+            t.fontSize = fontSize;
+            t.fontStyle = style;
+            t.color = color;
+            t.alignment = align;
+            t.raycastTarget = false;
+            return t;
         }
 
         private Camera GetMainCamera()
@@ -1121,7 +1432,11 @@ namespace RaftAutomation.Ui
 
         public void ClearHighlights()
         {
-            ExitBindMode(false);
+            ExitLinkMode(false);
+            HideCard();
+            HideBanner();
+            HideToast();
+            lineRenderer.HideAll();
 
             foreach (KeyValuePair<CookingTable_Recipe_UI, BadgeVisual> kv in highlightBadges)
             {
@@ -1148,13 +1463,18 @@ namespace RaftAutomation.Ui
         public void Dispose()
         {
             ClearHighlights();
-            if (hudRoot != null)
-            {
-                Object.Destroy(hudRoot);
-                hudRoot = null;
-            }
-            hudText = null;
-            hudBg = null;
+            lineRenderer.Dispose();
+            if (cardRoot != null) { Object.Destroy(cardRoot); cardRoot = null; }
+            if (bannerRoot != null) { Object.Destroy(bannerRoot); bannerRoot = null; }
+            if (toastRoot != null) { Object.Destroy(toastRoot); toastRoot = null; }
+            cardIcon = null;
+            cardTitle = null;
+            cardStatus = null;
+            cardDetail = null;
+            cardHint = null;
+            bannerIcon = null;
+            bannerText = null;
+            toastText = null;
         }
     }
 }

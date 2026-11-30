@@ -20,6 +20,7 @@ namespace RaftAutomation.Net
         SetChestRole = 5,
         ToggleBinding = 6,
         UnbindAllForChest = 7,
+        UnbindAllForMachine = 8,
     }
 
     internal sealed class AutomationSyncMessage : Message
@@ -66,7 +67,7 @@ namespace RaftAutomation.Net
                     bw.Write(TargetObjectIndex);
                     bw.Write(SecondaryObjectIndex);
                 }
-                else if (Kind == SyncKind.UnbindAllForChest)
+                else if (Kind == SyncKind.UnbindAllForChest || Kind == SyncKind.UnbindAllForMachine)
                 {
                     bw.Write(TargetObjectIndex);
                 }
@@ -140,7 +141,7 @@ namespace RaftAutomation.Net
                     msg.TargetObjectIndex = br.ReadUInt32();
                     msg.SecondaryObjectIndex = br.ReadUInt32();
                 }
-                else if (msg.Kind == SyncKind.UnbindAllForChest)
+                else if (msg.Kind == SyncKind.UnbindAllForChest || msg.Kind == SyncKind.UnbindAllForMachine)
                 {
                     msg.TargetObjectIndex = br.ReadUInt32();
                 }
@@ -219,6 +220,7 @@ namespace RaftAutomation.Net
         private bool helloSent;
         private int helloAttempts;
         private float nextHelloTime;
+        private float pendingHostInitialBroadcastTime = -1f;
 
         public event Action OnStateSynced;
 
@@ -265,6 +267,14 @@ namespace RaftAutomation.Net
             helloSent = false;
             helloAttempts = 0;
             nextHelloTime = 0f;
+            pendingHostInitialBroadcastTime = -1f;
+        }
+
+        internal void OnWorldLoaded()
+        {
+            ResetSession();
+            if (!Raft_Network.InSinglePlayerMode && Raft_Network.IsHost)
+                pendingHostInitialBroadcastTime = Time.unscaledTime + 1.0f;
         }
 
         internal void Dispose()
@@ -282,7 +292,15 @@ namespace RaftAutomation.Net
             Raft_Network network = ComponentManager<Raft_Network>.Value;
             if (network == null) return;
 
-            if (!Raft_Network.IsHost)
+            if (Raft_Network.IsHost)
+            {
+                if (pendingHostInitialBroadcastTime > 0f && Time.unscaledTime >= pendingHostInitialBroadcastTime)
+                {
+                    pendingHostInitialBroadcastTime = -1f;
+                    BroadcastFullStateToAllConnected();
+                }
+            }
+            else
             {
                 if (!helloSent && helloAttempts < MaxHelloAttempts && Time.unscaledTime >= nextHelloTime)
                 {
@@ -434,6 +452,51 @@ namespace RaftAutomation.Net
             }
         }
 
+        internal void UnbindAllForMachine(uint machineObjectIndex)
+        {
+            if (machineObjectIndex == 0) return;
+
+            if (Raft_Network.IsHost || Raft_Network.InSinglePlayerMode)
+            {
+                store.UnbindAllForMachine(machineObjectIndex);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else
+            {
+                store.UnbindAllForMachine(machineObjectIndex);
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+                Raft_Network network = ComponentManager<Raft_Network>.Value;
+                if (network != null)
+                {
+                    SendToHost(network, new AutomationSyncMessage
+                    {
+                        Kind = SyncKind.UnbindAllForMachine,
+                        TargetObjectIndex = machineObjectIndex,
+                    });
+                }
+            }
+        }
+
+        internal void BroadcastFullStateToAllConnected()
+        {
+            if (Raft_Network.InSinglePlayerMode || !Raft_Network.IsHost)
+                return;
+
+            Raft_Network network = ComponentManager<Raft_Network>.Value;
+            if (network == null || network.remoteUsers == null) return;
+
+            AutomationSyncMessage msg = BuildFullStateMessage();
+            foreach (KeyValuePair<Network_UserId, Network_Player> pair in network.remoteUsers)
+            {
+                if (pair.Key.IsValid())
+                {
+                    knownPeers.Add(pair.Key.Id);
+                    SendToPeer(network, pair.Key, msg);
+                }
+            }
+        }
+
         internal void BroadcastFullState()
         {
             if (Raft_Network.InSinglePlayerMode || !Raft_Network.IsHost)
@@ -576,6 +639,13 @@ namespace RaftAutomation.Net
             {
                 if (!Raft_Network.IsHost) return;
                 store.UnbindAllForChest(msg.TargetObjectIndex);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else if (msg.Kind == SyncKind.UnbindAllForMachine)
+            {
+                if (!Raft_Network.IsHost) return;
+                store.UnbindAllForMachine(msg.TargetObjectIndex);
                 BroadcastFullState();
                 if (OnStateSynced != null) OnStateSynced.Invoke();
             }

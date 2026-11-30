@@ -24,8 +24,10 @@ namespace RaftAutomation.Core
         public bool PlaySound = true;
         public bool ShowChestBadge = true;
         public bool ShowMachineBadges = true;
-        public bool ToggleWithShiftRightClick = true;
+        public bool ToggleWithShiftRightClick = true; // 仅保留字段兼容旧 config.json
         public int AlternateToggleKey = (int)KeyCode.None;
+        public int MachineToggleKey = (int)KeyCode.V;
+        public bool AlwaysShowLinksOnHover = false;
         public int SettingsKey = (int)KeyCode.F7;
 
         public FuelRefillMode GetFuelMode()
@@ -35,11 +37,11 @@ namespace RaftAutomation.Core
                 : FuelRefillMode.RefillFullWhenLow;
         }
 
-        public KeyCode GetAlternateToggleKey()
+        public KeyCode GetMachineToggleKey()
         {
-            return Enum.IsDefined(typeof(KeyCode), AlternateToggleKey)
-                ? (KeyCode)AlternateToggleKey
-                : KeyCode.None;
+            return Enum.IsDefined(typeof(KeyCode), MachineToggleKey) && MachineToggleKey != (int)KeyCode.None
+                ? (KeyCode)MachineToggleKey
+                : KeyCode.V;
         }
 
         public KeyCode GetSettingsKey()
@@ -61,6 +63,8 @@ namespace RaftAutomation.Core
             if (PollInterval > 10.0f) PollInterval = 10.0f;
             if (FuelMode != (int)FuelRefillMode.AddOneBelowThree)
                 FuelMode = (int)FuelRefillMode.RefillFullWhenLow;
+            if (!Enum.IsDefined(typeof(KeyCode), MachineToggleKey) || MachineToggleKey == (int)KeyCode.None)
+                MachineToggleKey = (int)KeyCode.V;
         }
 
         private static string GetConfigPath()
@@ -99,13 +103,17 @@ namespace RaftAutomation.Core
         {
             Clamp();
             string path = GetConfigPath();
+            string tmpPath = path + ".tmp";
             try
             {
                 string dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                     Directory.CreateDirectory(dir);
                 string json = JsonUtility.ToJson(this, true);
-                File.WriteAllText(path, json, new UTF8Encoding(false));
+                File.WriteAllText(tmpPath, json, new UTF8Encoding(false));
+                if (File.Exists(path))
+                    File.Delete(path);
+                File.Move(tmpPath, path);
             }
             catch (Exception ex)
             {
