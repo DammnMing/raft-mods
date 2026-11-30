@@ -15,10 +15,15 @@ namespace RaftAutomation.Ui
             public GameObject Root;
             public Image Bg;
             public Text Label;
+            public bool Armed = true;
+            public float HideAtTime;
         }
 
         private const float RayDistance = 4.5f;
-        private const float MachineBadgeVisibleDistSqr = 64.0f; // 8m 内显示
+        private const float BadgeTriggerDistSqr = 12.25f; // 3.5m 靠近触发
+        private const float BadgeRearmDistSqr = 25.0f;    // 5.0m 离开重置
+        private const float BadgeShowDuration = 3.0f;     // 显示 3 秒自动隐藏
+        private const float BindModeVisibleDistSqr = 64.0f; // 绑定模式 8m 内显示
 
         private readonly AutomationConfig config;
         private readonly WorldStateStore store;
@@ -171,11 +176,46 @@ namespace RaftAutomation.Ui
             }
         }
 
+        public void PulseMachineBadge(uint objectIndex)
+        {
+            BadgeVisual visual;
+            if (machineBadges.TryGetValue(objectIndex, out visual) && visual != null)
+            {
+                visual.HideAtTime = Time.unscaledTime + BadgeShowDuration;
+                visual.Armed = false;
+            }
+        }
+
+        public void PulseChestBadge(uint chestObjectIndex)
+        {
+            BadgeVisual visual;
+            if (chestBadges.TryGetValue(chestObjectIndex, out visual) && visual != null)
+            {
+                visual.HideAtTime = Time.unscaledTime + BadgeShowDuration;
+                visual.Armed = false;
+            }
+        }
+
         private void ExitBindMode(bool dirty)
         {
             if (selectedChestId == 0 && selectedChestRef == null) return;
             selectedChestId = 0;
             selectedChestRef = null;
+
+            Camera cam = GetMainCamera();
+            Vector3 camPos = cam != null ? cam.transform.position : Vector3.zero;
+            float now = Time.unscaledTime;
+
+            foreach (KeyValuePair<uint, BadgeVisual> kv in machineBadges)
+            {
+                BadgeVisual v = kv.Value;
+                if (v == null || v.Root == null) continue;
+                if (now >= v.HideAtTime)
+                    v.HideAtTime = 0f;
+                if (cam != null)
+                    v.Armed = (v.Root.transform.position - camPos).sqrMagnitude > BadgeRearmDistSqr;
+            }
+
             if (dirty) MarkHighlightsDirty();
         }
 
@@ -186,30 +226,59 @@ namespace RaftAutomation.Ui
 
             Quaternion camRot = cam.transform.rotation;
             Vector3 camPos = cam.transform.position;
+            float now = Time.unscaledTime;
+            bool inBindMode = selectedChestId != 0;
 
             foreach (KeyValuePair<CookingTable_Recipe_UI, BadgeVisual> kv in highlightBadges)
             {
-                GameObject go = kv.Value != null ? kv.Value.Root : null;
-                if (go != null && go.activeSelf)
-                    go.transform.rotation = camRot;
+                UpdateProximityBadge(kv.Value, camPos, camRot, now, false);
             }
 
-            UpdateDistanceAndBillboard(machineBadges, camPos, camRot);
-            UpdateDistanceAndBillboard(chestBadges, camPos, camRot);
+            foreach (KeyValuePair<uint, BadgeVisual> kv in machineBadges)
+            {
+                UpdateProximityBadge(kv.Value, camPos, camRot, now, inBindMode);
+            }
+
+            foreach (KeyValuePair<uint, BadgeVisual> kv in chestBadges)
+            {
+                bool forceShow = inBindMode && kv.Key == selectedChestId;
+                UpdateProximityBadge(kv.Value, camPos, camRot, now, forceShow);
+            }
         }
 
-        private static void UpdateDistanceAndBillboard(Dictionary<uint, BadgeVisual> map, Vector3 camPos, Quaternion camRot)
+        private static void UpdateProximityBadge(
+            BadgeVisual visual,
+            Vector3 camPos,
+            Quaternion camRot,
+            float now,
+            bool forceVisibleInRange)
         {
-            foreach (KeyValuePair<uint, BadgeVisual> kv in map)
+            if (visual == null || visual.Root == null) return;
+            GameObject go = visual.Root;
+            float distSqr = (go.transform.position - camPos).sqrMagnitude;
+
+            bool visible;
+            if (forceVisibleInRange)
             {
-                GameObject go = kv.Value != null ? kv.Value.Root : null;
-                if (go == null) continue;
-                bool visible = (go.transform.position - camPos).sqrMagnitude <= MachineBadgeVisibleDistSqr;
-                if (go.activeSelf != visible)
-                    go.SetActive(visible);
-                if (visible)
-                    go.transform.rotation = camRot;
+                visible = distSqr <= BindModeVisibleDistSqr;
             }
+            else
+            {
+                if (distSqr > BadgeRearmDistSqr)
+                    visual.Armed = true;
+                else if (visual.Armed && distSqr <= BadgeTriggerDistSqr)
+                {
+                    visual.Armed = false;
+                    visual.HideAtTime = now + BadgeShowDuration;
+                }
+
+                visible = (now < visual.HideAtTime) && (distSqr <= BadgeRearmDistSqr);
+            }
+
+            if (go.activeSelf != visible)
+                go.SetActive(visible);
+            if (visible)
+                go.transform.rotation = camRot;
         }
 
         private void HandleToggleAttempt()
@@ -250,14 +319,14 @@ namespace RaftAutomation.Ui
                     {
                         ExitBindMode(true);
                         if (config.PlaySound) audio.Play(false);
-                        ShowToast("⚙ 已退出箱子绑定模式", 1.8f);
+                        ShowToast("⚙ 已取消箱子绑定", 1.8f);
                     }
                     else
                     {
                         selectedChestId = chest.ObjectIndex;
                         selectedChestRef = chest;
                         if (config.PlaySound) audio.Play(true);
-                        ShowToast("⚙ 已切换绑定箱子，请继续 Shift+右键 点机器（Esc 退出）", 2.4f);
+                        ShowToast("⚙ 已切换箱子，请 Shift+右键 点 1 台机器完成绑定（Esc 取消）", 2.4f);
                         MarkHighlightsDirty();
                     }
                     return;
@@ -266,7 +335,7 @@ namespace RaftAutomation.Ui
                 suppressUseItemThisFrame = true;
                 ExitBindMode(true);
                 if (config.PlaySound) audio.Play(false);
-                ShowToast("⚙ 已退出箱子绑定模式", 1.8f);
+                ShowToast("⚙ 已取消箱子绑定", 1.8f);
                 return;
             }
 
@@ -276,7 +345,7 @@ namespace RaftAutomation.Ui
                 selectedChestId = chest.ObjectIndex;
                 selectedChestRef = chest;
                 if (config.PlaySound) audio.Play(true);
-                ShowToast("⚙ 已选中箱子，请 Shift+右键 点机器完成绑定（再点此箱子/空处或 Esc 退出）", 2.6f);
+                ShowToast("⚙ 已选中箱子，请 Shift+右键 点 1 台机器完成绑定/解绑（Esc 取消）", 2.4f);
                 MarkHighlightsDirty();
                 return;
             }
@@ -296,16 +365,18 @@ namespace RaftAutomation.Ui
                 return;
             }
 
+            uint boundChestId = selectedChestId;
             float maxDist = config.MaxBindDistance;
             if (entry.Transform != null && (entry.Transform.position - selectedChestRef.transform.position).sqrMagnitude > maxDist * maxDist)
             {
                 if (config.PlaySound) audio.Play(false);
-                ShowToast("距离过远（超过 " + maxDist.ToString("0") + "m 绑定上限）", 2.0f);
+                ShowToast("距离过远（超过 " + maxDist.ToString("0") + "m 绑定上限），已退出绑定", 2.2f);
+                ExitBindMode(true);
                 return;
             }
 
             bool autoActivated;
-            BindingOpResult res = sync.ToggleMachineChestBinding(entry.ObjectIndex, selectedChestId, out autoActivated);
+            BindingOpResult res = sync.ToggleMachineChestBinding(entry.ObjectIndex, boundChestId, out autoActivated);
             string machineName = MachineRegistry.GetDisplayName(entry.Kind);
             int count = store.GetBoundChestCount(entry.ObjectIndex);
 
@@ -325,7 +396,10 @@ namespace RaftAutomation.Ui
                 string suffix = autoActivated ? "，箱子已自动设为输入输出" : "";
                 ShowToast("★ 已绑定：" + machineName + "（" + count + "/2）" + suffix, 2.2f);
             }
-            MarkHighlightsDirty();
+
+            ExitBindMode(true);
+            PulseMachineBadge(entry.ObjectIndex);
+            PulseChestBadge(boundChestId);
         }
 
         private void ToggleRecipeUi(CookingTable_Recipe_UI recipeUi)
@@ -383,6 +457,7 @@ namespace RaftAutomation.Ui
             string name = MachineRegistry.GetDisplayName(entry.Kind);
             ShowToast("⚙ " + name + " 自动化：" + (next ? "已开启" : "已关闭"), 2.0f);
             MarkHighlightsDirty();
+            PulseMachineBadge(entry.ObjectIndex);
         }
 
         private void UpdateBindModePrompt()
@@ -398,15 +473,15 @@ namespace RaftAutomation.Ui
                 string name = MachineRegistry.GetDisplayName(entry.Kind);
                 int count = store.GetBoundChestCount(entry.ObjectIndex);
                 if (store.IsBound(entry.ObjectIndex, selectedChestId))
-                    ShowHud("绑定模式 | Shift+右键 解绑 " + name + "（当前 " + count + "/2）");
+                    ShowHud("单次绑定 | Shift+右键 解绑 " + name + "（当前 " + count + "/2，完成后退出）");
                 else if (count >= WorldStateStore.MaxBoundChestsPerMachine)
-                    ShowHud("绑定模式 | " + name + " 已满 2/2，请先解绑其他箱子");
+                    ShowHud("单次绑定 | " + name + " 已满 2/2，请先解绑其他箱子");
                 else
-                    ShowHud("绑定模式 | Shift+右键 绑定到 " + name + "（当前 " + count + "/2）");
+                    ShowHud("单次绑定 | Shift+右键 绑定到 " + name + "（当前 " + count + "/2，完成后退出）");
                 return;
             }
 
-            ShowHud("绑定模式中：Shift+右键 点机器绑定/解绑 | 点原箱/空处或 Esc 退出");
+            ShowHud("单次绑定中：Shift+右键 点 1 台机器完成绑定 | 点原箱/空处或 Esc 取消");
         }
 
         private void UpdateHoverPrompt()
@@ -947,6 +1022,7 @@ namespace RaftAutomation.Ui
             label.text = text;
             label.raycastTarget = false;
 
+            root.SetActive(false);
             return new BadgeVisual { Root = root, Bg = bg, Label = label };
         }
 
