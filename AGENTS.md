@@ -66,12 +66,12 @@ Raft 为 Unity 单线程主循环游戏，所有功能（尤其是 `Update()`、
 1. **Release 编译验证（要求 0 错误、0 警告）**：
    具体命令见 [docs/MODS.md](docs/MODS.md)。每次代码改动后必须执行对应模组的 Release 编译，并生成最新的 `releases/<ModName>-<Version>.rmod`。
 2. **本地游戏目录固定文件名部署**：
-   仓库 `releases/` 与 GitHub Releases 保留带版本号的 `<ModName>-<Version>.rmod`，但部署覆盖至本机游戏 `Raft/mods/` 目录时，必须固定使用不带版本号的文件名（`RaftAtlas.rmod`、`RaftQoLPlus.rmod`、`RaftTelemetry.rmod`、`RaftUpdater.rmod`），避免 RML 按文件名记录的开机自启清单因版本号变化而失效。
+   仓库 `releases/` 与 GitHub Releases 保留带版本号的 `<ModName>-<Version>.rmod`，但部署覆盖至本机游戏 `Raft/mods/` 目录时，必须固定使用不带版本号的文件名（`RaftAtlas.rmod`、`RaftAutomation.rmod`、`RaftQoLPlus.rmod`、`RaftTelemetry.rmod`、`RaftUpdater.rmod`），避免 RML 按文件名记录的开机自启清单因版本号变化而失效。
 3. **Git 提交规范**：
    - 使用 **Conventional Commits** 简体中文格式：`feat(scope): ...` / `fix(scope): ...` / `perf(scope): ...` / `docs(scope): ...` / `chore(scope): ...`，首行不超过 50 字。
    - 仅基于 `git diff --cached` 暂存改动生成提交说明。
-4. **GitHub Releases 发版**：
-   - 代码提交并推送到 `origin/main` 后，使用 `gh release create` 发布对应模组的 Release 并附带刚编译好的 `.rmod` 包。
-   - Tag 命名统一采用 `<mod-slug>-v<version>`（例如 `raft-atlas-v0.1.2`、`raft-qol-v0.1.7`、`raft-telemetry-v0.1.1`）。
+4. **GitHub Releases 自动发版（默认直推）**：
+   - 每次模组更新完成并通过 0 错误 0 警告 Release 编译验证后，**默认直接**提交、推送到 `origin/main` 并使用 `gh release create` 发布对应模组的 GitHub Release（附带最新 `.rmod` 包），无需额外询问（除非用户明确要求暂缓发版），确保游戏内 `Raft Updater` 能第一时间拉取到最新文件。
+   - Tag 命名统一采用 `<mod-slug>-v<version>`（例如 `raft-atlas-v0.1.7`、`raft-automation-v0.1.2`、`raft-qol-v0.2.0`、`raft-telemetry-v0.1.3`、`raft-updater-v0.1.6`）。
 5. **隐私与安全底线**：
    - 严禁向本公开仓库提交任何个人网络配置、Token、密钥、本机私有日志或第三方未授权二进制文件。
