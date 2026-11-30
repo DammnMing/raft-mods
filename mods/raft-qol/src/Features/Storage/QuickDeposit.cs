@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using BepInEx.Configuration;
@@ -64,11 +65,30 @@ namespace RaftQoL.Features.Storage
                 foreach (var slot in sources)
                 {
                     if (slot.IsEmpty || !Movable(slot) || !held.Contains(slot.itemInstance.UniqueIndex)) continue;
-                    int amount = slot.itemInstance.Amount;
-                    int left = chestInventory.AddItem(slot.itemInstance.UniqueName, amount);
-                    if (amount - left <= 0) continue;
-                    slot.RemoveItem(amount - left);
-                    moved += amount - left;
+                    var item = slot.itemInstance;
+                    if (item.BaseItemMaxUses <= 1)
+                    {
+                        int amount = item.Amount;
+                        int left = chestInventory.AddItem(item.UniqueName, amount);
+                        if (amount - left <= 0) continue;
+                        slot.RemoveItem(amount - left);
+                        moved += amount - left;
+                    }
+                    else
+                    {
+                        var copy = item.Clone();
+                        int beforeAmt = copy.Amount;
+                        chestInventory.AddItem(copy, false);
+                        int movedHere = beforeAmt - copy.Amount;
+                        if (movedHere <= 0) continue;
+                        if (copy.Amount <= 0) slot.SetItem((ItemInstance)null);
+                        else
+                        {
+                            item.Amount = copy.Amount;
+                            slot.RefreshComponents();
+                        }
+                        moved += movedHere;
+                    }
                 }
                 if (moved == before) continue;
                 chests++;
@@ -82,11 +102,31 @@ namespace RaftQoL.Features.Storage
                     : Locale.T("toast.deposit.none", "Nothing to deposit nearby"));
         }
 
-        // Plain stackable resources only: never tools, weapons, equipment or anything with durability.
+        // Plain stackable resources and durable foods (watermelon, pineapple, cooked dishes), preserving uses;
+        // tools, weapons, wearable equipment, water bottles/cups and batteries stay protected.
         private static bool Movable(Slot slot)
         {
+            if (slot == null || slot.IsEmpty || slot.slotType == SlotType.Equipment) return false;
             var item = slot.itemInstance;
-            return item.settings_Inventory.Stackable && item.BaseItemMaxUses <= 1 && slot.slotType != SlotType.Equipment;
+            if (item == null || item.baseItem == null) return false;
+            if (item.settings_Inventory.Stackable && item.BaseItemMaxUses <= 1) return true;
+            return IsDepositableFood(item);
+        }
+
+        private static bool IsDepositableFood(ItemInstance item)
+        {
+            if (item.BaseItemMaxUses <= 1) return false;
+            if (item.settings_equipment != null && item.settings_equipment.EquipType != EquipSlotType.None) return false;
+            string uname = item.UniqueName;
+            if (!string.IsNullOrEmpty(uname) &&
+                (uname.IndexOf("Battery", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 uname.IndexOf("Bottle", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 uname.IndexOf("Canteen", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 uname.IndexOf("Cup", StringComparison.OrdinalIgnoreCase) >= 0))
+                return false;
+
+            var eat = item.settings_consumeable;
+            return eat != null && eat.FoodType == FoodType.Food;
         }
     }
 }

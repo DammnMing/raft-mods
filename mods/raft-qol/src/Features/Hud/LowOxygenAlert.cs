@@ -12,13 +12,14 @@ namespace RaftQoL.Features.Hud
         English,
     }
 
-    // Pulsing red screen-edge glow and three-tier system voice warnings (30%, 15%, 5% + loop) while diving on low oxygen.
+    // Screen-edge glow for low oxygen (red, highest priority) and approaching hunger/thirst penalty (amber),
+    // plus three-tier system voice warnings (30%/15% voice-only, 5% + repeating beep loop).
     public sealed class LowOxygenAlert : Feature
     {
         public override string Id => "LowOxygenAlert";
         public override string Module => "HUD";
-        public override string Name => "Low oxygen alert";
-        public override string Description => "Pulsing red screen edges and system voice warnings at 30%, 15%, and 5% oxygen while diving.";
+        public override string Name => "Low oxygen & survival alerts";
+        public override string Description => "Screen-edge glow for low oxygen (red) and low hunger/thirst near the 15% penalty line (amber), plus low-oxygen voice alerts.";
         public override bool InVanillaPlus => true;
 
         private const float Stage1 = 0.30f;
@@ -26,7 +27,15 @@ namespace RaftQoL.Features.Hud
         private const float Stage3 = 0.05f;
         private const float Stage3LoopInterval = 2.5f;
 
+        private const float SurvivalWarnStart = 0.28f;
+        private const float SurvivalPenaltyLine = 0.15f;
+
+        private static readonly Color OxygenColor = new Color(0.84f, 0.08f, 0.08f, 1f);
+        private static readonly Color SurvivalWarnColor = new Color(1.00f, 0.78f, 0.20f, 1f);
+        private static readonly Color SurvivalPenaltyColor = new Color(1.00f, 0.56f, 0.14f, 1f);
+
         private ConfigEntry<bool> vignetteEnabled;
+        private ConfigEntry<bool> survivalVignetteEnabled;
         private ConfigEntry<bool> voiceEnabled;
         private ConfigEntry<OxygenVoiceLanguage> voiceLanguage;
         private ConfigEntry<float> voiceVolume;
@@ -37,6 +46,8 @@ namespace RaftQoL.Features.Hud
         private AudioSource audioSource;
         private float alpha;
         private float lastAlpha = -1f;
+        private Color currentColor = OxygenColor;
+        private Color lastColor = Color.clear;
         private bool warned30;
         private bool warned15;
         private bool warned5;
@@ -46,7 +57,8 @@ namespace RaftQoL.Features.Hud
         protected override void BindSettings()
         {
             vignetteEnabled = Bind("Red edge vignette", true, "Pulse a red glow around the screen edges when oxygen is low.");
-            voiceEnabled = Bind("Voice warning", true, "Play system voice warnings at 30%, 15%, and 5% oxygen (with repeating alert below 5%).");
+            survivalVignetteEnabled = Bind("Survival warning vignette", true, "Pulse a soft amber glow around the screen edges when hunger or thirst approaches the 15% penalty threshold (starts at 28%).");
+            voiceEnabled = Bind("Voice warning", true, "Play system voice warnings at 30%, 15% (voice only), and 5% oxygen (with repeating alert below 5%).");
             voiceLanguage = Bind("Voice language", OxygenVoiceLanguage.Chinese, "Language of the low-oxygen system voice warnings.");
             voiceVolume = Bind("Voice volume", 0.85f, "Volume of the voice warnings.", new AcceptableValueRange<float>(0f, 1f));
         }
@@ -78,6 +90,8 @@ namespace RaftQoL.Features.Hud
             audioSource = null;
             alpha = 0f;
             lastAlpha = -1f;
+            currentColor = OxygenColor;
+            lastColor = Color.clear;
             warned30 = false;
             warned15 = false;
             warned5 = false;
@@ -87,15 +101,18 @@ namespace RaftQoL.Features.Hud
         public override void Update()
         {
             var player = Game.LocalPlayer;
+            PlayerStats stats = player != null ? player.Stats : null;
             float ratio = 1f;
             bool valid = false;
-            if (Game.InWorld && player != null && player.Stats != null && player.Stats.stat_oxygen != null && !player.Stats.IsDead)
+            if (Game.InWorld && stats != null && stats.stat_oxygen != null && !stats.IsDead)
             {
-                ratio = Mathf.Clamp01(player.Stats.stat_oxygen.NormalValue);
+                ratio = Mathf.Clamp01(stats.stat_oxygen.NormalValue);
                 valid = true;
             }
 
-            float target = 0f;
+            float targetAlpha = 0f;
+            Color targetColor = currentColor;
+
             if (valid && vignetteEnabled.Value && ratio < Stage1)
             {
                 bool urgent = ratio < Stage2;
@@ -103,10 +120,41 @@ namespace RaftQoL.Features.Hud
                 float freq = ratio < Stage3 ? 3.2f : (urgent ? 2.2f : 1.0f);
                 float max = urgent ? Mathf.Lerp(0.30f, 0.62f, depth) : Mathf.Lerp(0.08f, 0.28f, depth);
                 float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * freq * 2f * Mathf.PI);
-                target = max * (0.35f + 0.65f * pulse);
+                targetAlpha = max * (0.35f + 0.65f * pulse);
+                targetColor = OxygenColor;
+            }
+            else if (valid && survivalVignetteEnabled.Value)
+            {
+                float hunger = stats.stat_hunger != null && stats.stat_hunger.Normal != null
+                    ? Mathf.Clamp01(stats.stat_hunger.Normal.NormalValue)
+                    : 1f;
+                float thirst = stats.stat_thirst != null && stats.stat_thirst.Normal != null
+                    ? Mathf.Clamp01(stats.stat_thirst.Normal.NormalValue)
+                    : 1f;
+                float minStat = Mathf.Min(hunger, thirst);
+
+                if (minStat <= SurvivalWarnStart)
+                {
+                    if (minStat > SurvivalPenaltyLine)
+                    {
+                        float depth = 1f - (minStat - SurvivalPenaltyLine) / (SurvivalWarnStart - SurvivalPenaltyLine);
+                        float max = Mathf.Lerp(0.06f, 0.20f, depth);
+                        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 0.65f * 2f * Mathf.PI);
+                        targetAlpha = max * (0.40f + 0.60f * pulse);
+                        targetColor = SurvivalWarnColor;
+                    }
+                    else
+                    {
+                        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 0.95f * 2f * Mathf.PI);
+                        targetAlpha = 0.24f * (0.45f + 0.55f * pulse);
+                        targetColor = SurvivalPenaltyColor;
+                    }
+                }
             }
 
-            alpha = Mathf.MoveTowards(alpha, target, Time.unscaledDeltaTime * (target > alpha ? 2.5f : 1.2f));
+            float dt = Time.unscaledDeltaTime;
+            alpha = Mathf.MoveTowards(alpha, targetAlpha, dt * (targetAlpha > alpha ? 2.5f : 1.2f));
+            currentColor = alpha <= 0.002f ? targetColor : Color.Lerp(currentColor, targetColor, 1f - Mathf.Exp(-8f * Mathf.Max(0.001f, dt)));
             UpdateVignette();
 
             if (valid) UpdateVoice(ratio);
@@ -129,10 +177,14 @@ namespace RaftQoL.Features.Hud
             }
             if (root == null) CreateVignette();
             if (!root.activeSelf) root.SetActive(true);
-            if (Mathf.Abs(alpha - lastAlpha) > 0.002f)
+            if (Mathf.Abs(alpha - lastAlpha) > 0.002f ||
+                Mathf.Abs(currentColor.r - lastColor.r) > 0.005f ||
+                Mathf.Abs(currentColor.g - lastColor.g) > 0.005f ||
+                Mathf.Abs(currentColor.b - lastColor.b) > 0.005f)
             {
-                image.color = new Color(1f, 1f, 1f, alpha);
+                image.color = new Color(currentColor.r, currentColor.g, currentColor.b, alpha);
                 lastAlpha = alpha;
+                lastColor = currentColor;
             }
         }
 
@@ -231,7 +283,7 @@ namespace RaftQoL.Features.Hud
                     float r = Mathf.Sqrt(nx * nx + ny * ny) / 1.4142f;
                     float t = Mathf.Clamp01((r - 0.45f) / 0.55f);
                     float a = t * t * (3f - 2f * t);
-                    pixels[y * size + x] = new Color32(210, 20, 20, (byte)Mathf.RoundToInt(a * 255f));
+                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255f));
                 }
             }
             texture.SetPixels32(pixels);

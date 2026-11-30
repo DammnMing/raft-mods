@@ -1,8 +1,8 @@
 {
   "name": "Raft QoL Plus",
   "author": "red-socket / DammnMing",
-  "description": "更好的体验（Raft QoL Plus）— 基于 red-socket 原作 Raft QoL 二次开发：支持附近箱子快捷制作/建造/快速堆叠、装备与工具耐久调节、饥饿口渴消耗减缓及状态条变色、分类折叠菜单及联机房主配置同步（导航与地图功能已解耦至独立地图 Mod）。\nDerivative fork of Raft QoL by red-socket: craft/build from nearby chests, quick deposit, durability & survival drain tiers, colored hunger/thirst bars, collapsible categorized settings, and host-to-client config sync.",
-  "version": "0.1.10",
+  "description": "更好的体验（Raft QoL Plus）：附近箱子制作/建造/快速堆叠、箱子右键快捷取放、智能背包、真实耐久与左下角悬停显示、状态条渐变与百分比、整合氧气条与低氧/饥渴预警，并内置 RML 中文渲染修复。\nQoL suite: chest crafting/quick-transfer, smart inventory, real durability HUD, smooth status bars & alerts, plus RML CJK font fix.",
+  "version": "0.2.0",
   "license": "GPL-3.0",
   "slug": "raft-qol",
   "requiredByAllPlayers": false,

@@ -1,12 +1,15 @@
+using System;
 using System.Collections.Generic;
 using BepInEx.Configuration;
 using HarmonyLib;
 using RaftQoL.Core;
+using RaftQoL.Features.Items;
+using UnityEngine;
 
 namespace RaftQoL.Features.Hud
 {
     // HUD-2: the inventory's item description gets a line of numbers: hunger and thirst from food and drink,
-    // maximum durability, and what an item cooks into.
+    // real live/maximum durability, and what an item cooks into.
     public sealed class ItemTooltips : Feature
     {
         public override string Id => "ItemTooltips";
@@ -22,11 +25,11 @@ namespace RaftQoL.Features.Hud
         protected override void BindSettings()
         {
             food = Bind("Food values", true, "Show hunger and thirst restored.");
-            durability = Bind("Durability", true, "Show maximum durability of tools and equipment.");
+            durability = Bind("Durability", true, "Show remaining/maximum durability of tools, equipment and consumables.");
             cooking = Bind("Cooking result", true, "Show what an item cooks into and how long it takes.");
         }
 
-        internal static string Details(Item_Base item)
+        internal static string Details(Item_Base item, ItemInstance instance = null)
         {
             var parts = new List<string>();
             var eat = item.settings_consumeable;
@@ -36,8 +39,25 @@ namespace RaftQoL.Features.Hud
                 if (eat.ThirstYield != 0f) parts.Add(Locale.F("tooltip.water", "Water {0}{1}", Number(eat.ThirstYield), Bonus(eat.BonusThirstYield)));
                 if (eat.IsRaw) parts.Add(Locale.T("tooltip.raw", "raw"));
             }
-            if (durability.Value && item.MaxUses > 1 && !item.settings_Inventory.Stackable)
-                parts.Add(Locale.F("tooltip.durability", "Durability {0}", item.MaxUses));
+            if (durability.Value && item.MaxUses > 1)
+            {
+                bool isBattery = item.UniqueName != null && item.UniqueName.IndexOf("Battery", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (instance != null)
+                {
+                    if (isBattery)
+                        parts.Add(Locale.F("tooltip.battery", "Charge {0}%", Mathf.RoundToInt(Mathf.Clamp01(instance.NormalizedUses) * 100f)));
+                    else
+                    {
+                        int rem = Durability.GetEffectiveRemainingUses(instance);
+                        int max = Durability.GetEffectiveMaxUses(item);
+                        parts.Add(Locale.F("tooltip.durability_live", "Durability {0}/{1}", rem, max));
+                    }
+                }
+                else if (!item.settings_Inventory.Stackable)
+                {
+                    parts.Add(Locale.F("tooltip.durability", "Durability {0}", Durability.GetEffectiveMaxUses(item)));
+                }
+            }
             var cook = item.settings_cookable;
             if (cooking.Value && cook != null && cook.CookingResult?.item != null)
                 parts.Add(Locale.F("tooltip.cooks_into", "Cooks into {0} ({1}s)", cook.CookingResult.item.settings_Inventory.DisplayName, cook.CookingTime.ToString("0")));
@@ -53,7 +73,11 @@ namespace RaftQoL.Features.Hud
             private static void Postfix(PlayerInventory __instance, Item_Base item)
             {
                 if (item == null) return;
-                string details = Details(item);
+                Slot hover = global::Inventory.hoverSlot;
+                ItemInstance instance = hover != null && !hover.IsEmpty && hover.itemInstance != null && hover.itemInstance.baseItem == item
+                    ? hover.itemInstance
+                    : null;
+                string details = Details(item, instance);
                 if (details != null) __instance.itemDescriptionText.text += "\n\n" + details;
             }
         }

@@ -14,11 +14,11 @@
 > - 新增「饥饿与口渴消耗减缓」功能（支持默认 1x / 减缓 1.5 倍 / 减缓 2 倍，含额外加成条）。
 > - 优化联机体验：解锁客机使用附近箱子快捷制作/建造/G键快速堆叠/箱子补货，并支持同款 mod 客机自动同步房主玩法与平衡配置（离开房间自动还原本地配置）。
 > - 优化设置菜单与品牌标识：按使用频率重新排列功能分类并支持点击折叠/展开（默认全折叠），更名为 `Raft QoL Plus (更好的体验)` 并移除原版 `updateUrl` 防误更新。
-> - 新增「饥饿与口渴条变色」HUD 优化（平滑渐变状态色 + 吃喝回复预告色 + 加成条高亮；新增「耐久剩余次数显示」与「低氧警示与语音提醒」），并解耦移除原罗盘与队友标点（交由独立地图 Mod 统一承担）。
+> - 新增「饥饿与口渴条变色」HUD 优化（每帧丝滑渐变 + 四条状态百分比 + 左下角整合氧气条 + 28% 临近惩罚线黄光提醒；左下角小号柔和浅白悬停耐久显示 + 实时详情耐久 + 消耗品真实倍率修复；5% 极低氧三连滴声与中英文机械语音提醒；箱子右键/Ctrl+右键快捷取放；以及 RML 界面动态中文字体修复），并解耦移除原罗盘与队友标点（交由独立地图 Mod 统一承担）。
 
 A fan-made quality-of-life mod for [Raft](https://store.steampowered.com/app/648800/Raft/). It makes everyday survival less tedious and leaves the game's balance and feel alone. Every feature can be switched on or off.
 
-> **Status: 0.1.9 beta.** Tested in single-player and when hosting. Playing together with other players has not been tested yet; see [Known limitations](#known-limitations).
+> **Status: 0.2.0.** Tested in single-player and when hosting. Playing together with other players has not been tested yet; see [Known limitations](#known-limitations).
 
 ## Requirements
 - Raft 1.1 (Steam). Developed against build 22312909. A game update can break the mod until it is patched.

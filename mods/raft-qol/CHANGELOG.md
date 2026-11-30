@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.2.0, 2026-11-30
+
+### Added
+- **Chest quick transfer (`Storage.ChestQuickInteract`):** Minecraft / Don't Starve style container shortcuts compatible with vanilla Shift+Left-Click and dragging — Right-click transfers 1 item (hold right-click to repeat continuously) and Ctrl+Right-click transfers half a stack, bidirectionally between player inventory and chests.
+- **Bottom-left oxygen bar & status percentages (`HUD.StatusBarColors`):** hides the top radial oxygen HUD and renders a matching sky-blue-to-red oxygen bar above the bottom-left health bar, with compact percentage labels (`100%+XX%` with bonus) across all four status bars.
+- **Survival penalty warning vignette (`HUD.LowOxygenAlert`):** pulses a soft amber screen-edge glow when hunger or thirst drops to or below 28% (before hitting the 15% penalty line), continuing until restored (low-oxygen red glow takes priority).
+- **RML Chinese font fix (`HUD.RmlChineseFont`):** dynamically attaches Windows Microsoft YaHei fallback glyphs to RML's TextMeshPro UI and enables word-wrapping/auto-sizing on description panels so Chinese mod descriptions render without tofu squares (`□`) or clipping.
+
+### Changed
+- **Smarter inventory (`Inventory.SmartInventory`):** all newly picked-up items (including food, animal heads, and gear) now prioritize backpack slots before empty hotbar slots, while still topping up existing hotbar stacks.
+- **Quick deposit (`Storage.QuickDeposit`):** allows depositing durable foods (watermelon, pineapple, cooked dishes) with remaining uses preserved, while keeping tools, weapons, wearable equipment, water bottles/cups, and batteries protected.
+- **Craft from nearby chests (`Storage.CraftFromChests`):** fixed secondary crafting sub-menus (such as quick-crafting Bolts inside the Iron Spear recipe panel) to count and consume materials from nearby chests.
+- **Durability calculation & HUD (`Inventory.Durability`, `HUD.DurabilityDisplay`, `HUD.ItemTooltips`):** fixed consumables (water bottles, food) incorrectly inheriting 2x/3x tool multipliers; unified real durability calculation for equipment and tools inside backpacks as well; moved slot durability numbers to a smaller calm off-white label in the bottom-left corner with `Hover` as the default mode; and updated item descriptions to show live `remaining/max` durability for hovered instances.
+- **Status bar gradients (`HUD.StatusBarColors`):** switched to per-frame perceptual HSV color interpolation and smooth target-bar tinting so bars transition seamlessly during food/water recovery.
+- **Low oxygen voice alerts (`HUD.LowOxygenAlert`):** removed beep prefixes from the 30% and 15% warnings (voice only), retaining the sharp triple-beep alert exclusively for the 5% critical tier and 2.5s loop.
+
 ## 0.1.10, 2026-11-29
 
 ### Fixed
@@ -68,6 +84,22 @@
 - **HUD & i18n performance:** cached CJK font checks in `Locale.EnsureCjkFont`, added dirty-checking in `HudText` to avoid redundant UGUI rebuilds, and pooled/cached `PlayerMarkers` labels with threshold-gated `RectTransform` updates for zero per-frame allocations when steady.
 
 ### Unreleased
+
+## 0.2.0, 2026-11-30
+
+### Added
+- **Chest quick transfer (`Storage.ChestQuickInteract`):** Minecraft / Don't Starve style container shortcuts compatible with vanilla Shift+Left-Click and dragging — Right-click transfers 1 item (hold right-click to repeat continuously) and Ctrl+Right-click transfers half a stack, bidirectionally between player inventory and chests.
+- **Bottom-left oxygen bar & status percentages (`HUD.StatusBarColors`):** hides the top radial oxygen HUD and renders a matching sky-blue-to-red oxygen bar above the bottom-left health bar, with compact percentage labels (`100%+XX%` with bonus) across all four status bars.
+- **Survival penalty warning vignette (`HUD.LowOxygenAlert`):** pulses a soft amber screen-edge glow when hunger or thirst drops to or below 28% (before hitting the 15% penalty line), continuing until restored (low-oxygen red glow takes priority).
+- **RML Chinese font fix (`HUD.RmlChineseFont`):** dynamically attaches Windows Microsoft YaHei fallback glyphs to RML's TextMeshPro UI and enables word-wrapping/auto-sizing on description panels so Chinese mod descriptions render without tofu squares (`□`) or clipping.
+
+### Changed
+- **Smarter inventory (`Inventory.SmartInventory`):** all newly picked-up items (including food, animal heads, and gear) now prioritize backpack slots before empty hotbar slots, while still topping up existing hotbar stacks.
+- **Quick deposit (`Storage.QuickDeposit`):** allows depositing durable foods (watermelon, pineapple, cooked dishes) with remaining uses preserved, while keeping tools, weapons, wearable equipment, water bottles/cups, and batteries protected.
+- **Craft from nearby chests (`Storage.CraftFromChests`):** fixed secondary crafting sub-menus (such as quick-crafting Bolts inside the Iron Spear recipe panel) to count and consume materials from nearby chests.
+- **Durability calculation & HUD (`Inventory.Durability`, `HUD.DurabilityDisplay`, `HUD.ItemTooltips`):** fixed consumables (water bottles, food) incorrectly inheriting 2x/3x tool multipliers; unified real durability calculation for equipment and tools inside backpacks as well; moved slot durability numbers to a smaller calm off-white label in the bottom-left corner with `Hover` as the default mode; and updated item descriptions to show live `remaining/max` durability for hovered instances.
+- **Status bar gradients (`HUD.StatusBarColors`):** switched to per-frame perceptual HSV color interpolation and smooth target-bar tinting so bars transition seamlessly during food/water recovery.
+- **Low oxygen voice alerts (`HUD.LowOxygenAlert`):** removed beep prefixes from the 30% and 15% warnings (voice only), retaining the sharp triple-beep alert exclusively for the 5% critical tier and 2.5s loop.
 
 ## 0.1.10, 2026-11-29
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -31,18 +32,63 @@ namespace RaftQoL.Features.Items
 
         // Raised when a scaled-down loss was absorbed (the game's own counter did not change), so UI can refresh.
         internal static event System.Action<ItemInstance> ItemUsed;
+        internal static event System.Action TiersChanged;
+
+        internal static bool IsConsumableItem(Item_Base baseItem)
+        {
+            if (baseItem == null) return false;
+            string uname = baseItem.UniqueName;
+            if (!string.IsNullOrEmpty(uname) &&
+                (uname.IndexOf("Bottle", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 uname.IndexOf("Canteen", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 uname.IndexOf("Cup", StringComparison.OrdinalIgnoreCase) >= 0))
+                return true;
+
+            var eat = baseItem.settings_consumeable;
+            if (eat == null) return false;
+            return eat.FoodType != FoodType.None ||
+                   eat.HungerYield != 0f ||
+                   eat.ThirstYield != 0f ||
+                   eat.OxygenYield != 0f ||
+                   eat.BonusHungerYield != 0f ||
+                   eat.BonusThirstYield != 0f;
+        }
+
+        internal static bool IsWearableEquipment(Item_Base baseItem)
+        {
+            return baseItem != null &&
+                   baseItem.settings_equipment != null &&
+                   baseItem.settings_equipment.EquipType != EquipSlotType.None;
+        }
+
+        internal static int GetMultiplierForItem(Item_Base baseItem)
+        {
+            var self = instance;
+            if (self == null || baseItem == null || baseItem.MaxUses <= 1 || IsConsumableItem(baseItem))
+                return 1;
+            return Multiplier(IsWearableEquipment(baseItem) ? self.equipmentTier.Value : self.toolTier.Value);
+        }
 
         // Real remaining uses, folding in the 2x/3x tier and the pending carry counter.
-        internal static int GetEffectiveRemainingUses(ItemInstance item, bool isEquipmentSlot)
+        internal static int GetEffectiveRemainingUses(ItemInstance item)
         {
             if (item == null) return 0;
             var self = instance;
             if (self == null) return item.Uses;
-            int mult = Multiplier(isEquipmentSlot ? self.equipmentTier.Value : self.toolTier.Value);
+            int mult = GetMultiplierForItem(item.baseItem);
             if (mult <= 1) return item.Uses;
             int rem;
             self.carry.TryGetValue(item, out rem);
             return Mathf.Max(0, item.Uses * mult - rem);
+        }
+
+        internal static int GetEffectiveRemainingUses(ItemInstance item, bool isEquipmentSlot) =>
+            GetEffectiveRemainingUses(item);
+
+        internal static int GetEffectiveMaxUses(Item_Base baseItem)
+        {
+            if (baseItem == null) return 0;
+            return baseItem.MaxUses * GetMultiplierForItem(baseItem);
         }
 
         private static readonly FieldInfo CollectedItemsField = typeof(ItemCollector).GetField(
@@ -73,6 +119,8 @@ namespace RaftQoL.Features.Items
                 DurabilityTier.Default,
                 DurabilityTier.Double,
                 "Durability tier for tools, weapons, and raft machine batteries (host setting applies to machine batteries).");
+            equipmentTier.SettingChanged += (sender, args) => { var h = TiersChanged; if (h != null) h(); };
+            toolTier.SettingChanged += (sender, args) => { var h = TiersChanged; if (h != null) h(); };
         }
 
         protected override void OnEnable()
@@ -240,7 +288,7 @@ namespace RaftQoL.Features.Items
                 if (mult <= 1) return true;
 
                 ItemInstance item = __instance.GetSelectedHotbarItem();
-                if (item == null) return true;
+                if (item == null || IsConsumableItem(item.baseItem)) return true;
 
                 int actual = self.ScaleLoss(item, durabilityStacksToRemove, mult);
                 if (actual <= 0)

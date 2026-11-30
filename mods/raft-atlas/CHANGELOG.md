@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7, 2026-11-30
+
+### Changed
+- Condensed `modinfo.json` description for crisp, unclipped display in the RML Mod Manager UI.
+
 ## 0.1.6, 2026-11-29
 
 ### Fixed

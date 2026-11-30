@@ -14,7 +14,7 @@ namespace RaftQoL.Features.Items
         public override string Id => "SmartInventory";
         public override string Module => "Inventory";
         public override string Name => "Smarter inventory";
-        public override string Description => "Materials you pick up go to the backpack before the hotbar, and the item in your hand is refilled when it runs out or breaks.";
+        public override string Description => "Picked-up items go to the backpack before the hotbar, and the item in your hand is refilled when it runs out or breaks.";
         public override bool InVanillaPlus => false;
         public override bool InRelaxed => true;
 
@@ -34,7 +34,7 @@ namespace RaftQoL.Features.Items
 
         protected override void BindSettings()
         {
-            backpackFirst = Bind("Backpack first", true, "Materials go into the backpack before empty hotbar slots. Tools, weapons, food and buildables still go to the hotbar.");
+            backpackFirst = Bind("Backpack first", true, "All newly picked-up items go into the backpack before empty hotbar slots (existing partial stacks on the hotbar still fill first).");
             refill = Bind("Refill hand", true, "When the item in your hand runs out or breaks, move the same item from your inventory into that slot.");
             refillFromChests = Bind("Refill from chests", true, "If your inventory has none left, take it from a nearby chest instead. Works when you host (or play alone).");
             radius = Bind("Chest range", 20f, "Chests within this distance (metres) are used for refills.", new AcceptableValueRange<float>(5f, 100f));
@@ -43,17 +43,6 @@ namespace RaftQoL.Features.Items
         public override void Update() => NearbyChests.Track();
 
         public override void OnWorldUnloaded() => NearbyChests.Forget();
-
-        // Plain materials only; anything you would hold and use stays eligible for the hotbar.
-        private static bool IsMaterial(Item_Base item)
-        {
-            if (!item.settings_Inventory.Stackable || item.MaxUses > 1) return false;
-            var food = item.settings_consumeable;
-            if (food != null && (food.HungerYield != 0f || food.ThirstYield != 0f)) return false;
-            if (item.settings_buildable != null && item.settings_buildable.Placeable) return false;
-            if (item.settings_usable != null && item.settings_usable.IsUsable()) return false;
-            return true;
-        }
 
         [HarmonyPatch(typeof(global::Inventory), nameof(global::Inventory.FindSuitableSlot), typeof(Item_Base))]
         private static class BackpackFirst
@@ -65,7 +54,7 @@ namespace RaftQoL.Features.Items
                 if (!backpackFirst.Value || stackableItem == null || __result == null || !__result.IsEmpty) return;
                 if (!(__instance is PlayerInventory player) || player != Game.LocalPlayer?.Inventory) return;
                 int index = player.allSlots.IndexOf(__result);
-                if (index < 0 || index >= player.hotslotCount || !IsMaterial(stackableItem)) return;
+                if (index < 0 || index >= player.hotslotCount) return;
                 for (int i = player.hotslotCount; i < player.allSlots.Count; i++)
                 {
                     var slot = player.allSlots[i];

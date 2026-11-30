@@ -5,7 +5,7 @@ namespace RaftAutomation
         public const string Name = "Raft Automation";
         public const string DisplayName = "Raft Automation (木筏自动化)";
         public const string Slug = "raft-automation";
-        public const string Version = "0.1.1";
+        public const string Version = "0.1.2";
 
         public static bool IsInWorld()
         {

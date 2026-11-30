@@ -6,47 +6,51 @@ using RaftQoL.Core;
 using RaftQoL.Features.Items;
 using UnityEngine;
 using UnityEngine.UI;
+using Object = UnityEngine.Object;
 
 namespace RaftQoL.Features.Hud
 {
     public enum DurabilityDisplayMode
     {
+        Hover,
         Smart,
         Always,
     }
 
-    // Shows the real remaining uses in the corner of durable item slots (held item or low durability by default).
-    // The vanilla durability bar and its gradient are left untouched.
+    // Shows the real remaining uses in the bottom-left corner of durable item slots (hover-only by default,
+    // using a small calm off-white label so low durability doesn't clash with the red bar).
     public sealed class DurabilityDisplay : Feature
     {
         public override string Id => "DurabilityDisplay";
         public override string Module => "HUD";
         public override string Name => "Durability remaining uses";
-        public override string Description => "Show remaining uses on durable items (held or low durability by default; batteries show a percentage).";
+        public override string Description => "Show remaining uses in the bottom-left corner of durable items (hover-only by default; batteries show a percentage).";
         public override bool InVanillaPlus => true;
 
         private static DurabilityDisplay instance;
 
-        private static readonly Color LowStartColor = new Color(1.00f, 0.62f, 0.18f, 1f);
-        private static readonly Color LowEndColor = new Color(0.92f, 0.16f, 0.16f, 1f);
-        private static readonly string[] NumberCache = new string[1024];
+        private static readonly Color LabelColor = new Color(0.95f, 0.96f, 0.98f, 0.90f);
+        private static readonly Color OutlineColor = new Color(0f, 0f, 0f, 0.72f);
+        private static readonly string[] NumberCache = new string[2048];
         private static readonly string[] PercentCache = new string[101];
+        private static Font fallbackFont;
 
         private ConfigEntry<DurabilityDisplayMode> mode;
-        private readonly Dictionary<Text, Color> originalColors = new Dictionary<Text, Color>();
-        private readonly List<Slot> touched = new List<Slot>();
-        private readonly HashSet<Slot> touchedSet = new HashSet<Slot>();
+        private readonly Dictionary<Slot, Text> labels = new Dictionary<Slot, Text>();
+        private readonly List<Slot> slotBuffer = new List<Slot>();
+        private Slot hoveredSlot;
 
         protected override void BindSettings()
         {
-            mode = Bind("Display mode", DurabilityDisplayMode.Smart, "When to show remaining uses: Smart = held item or low durability, Always = every durable item.");
-            mode.SettingChanged += (sender, args) => RefreshTouched();
+            mode = Bind("Display mode", DurabilityDisplayMode.Hover, "When to show remaining uses: Hover = hovered item only, Smart = hovered/held/low durability, Always = every durable item.");
+            mode.SettingChanged += (sender, args) => RefreshKnown();
         }
 
         protected override void OnEnable()
         {
             instance = this;
             Durability.ItemUsed += OnItemUsed;
+            Durability.TiersChanged += RefreshKnown;
         }
 
         public override void OnWorldUnloaded() => Clear();
@@ -54,40 +58,33 @@ namespace RaftQoL.Features.Hud
         protected override void OnDisable()
         {
             Durability.ItemUsed -= OnItemUsed;
+            Durability.TiersChanged -= RefreshKnown;
             Clear();
             if (instance == this) instance = null;
         }
 
-        private bool clearing;
-
         private void Clear()
         {
-            clearing = true;
-            var list = new List<Slot>(touched);
-            touched.Clear();
-            touchedSet.Clear();
-            var colors = new Dictionary<Text, Color>(originalColors);
-            originalColors.Clear();
-            foreach (var pair in colors)
+            hoveredSlot = null;
+            slotBuffer.Clear();
+            foreach (var pair in labels)
             {
-                if (pair.Key != null) pair.Key.color = pair.Value;
+                if (pair.Value != null) Object.Destroy(pair.Value.gameObject);
             }
-            for (int i = 0; i < list.Count; i++)
-            {
-                var slot = list[i];
-                if (slot != null) slot.RefreshComponents();
-            }
-            clearing = false;
+            labels.Clear();
         }
 
-        private void RefreshTouched()
+        private void RefreshKnown()
         {
             if (!Active) return;
-            for (int i = 0; i < touched.Count; i++)
+            slotBuffer.Clear();
+            foreach (var pair in labels)
             {
-                var slot = touched[i];
-                if (slot != null) slot.RefreshComponents();
+                if (pair.Key != null) slotBuffer.Add(pair.Key);
             }
+            for (int i = 0; i < slotBuffer.Count; i++)
+                Apply(slotBuffer[i]);
+            slotBuffer.Clear();
         }
 
         private void OnItemUsed(ItemInstance item)
@@ -100,7 +97,7 @@ namespace RaftQoL.Features.Hud
             var hot = inventory.GetSelectedHotbarSlot();
             if (hot != null && hot.itemInstance == item)
             {
-                hot.RefreshComponents();
+                Apply(hot);
                 return;
             }
             foreach (var equip in inventory.equipSlots)
@@ -108,58 +105,116 @@ namespace RaftQoL.Features.Hud
                 Slot slot = equip;
                 if (slot != null && slot.itemInstance == item)
                 {
-                    slot.RefreshComponents();
+                    Apply(slot);
                     return;
                 }
             }
         }
 
+        private void SetHovered(Slot next)
+        {
+            if (hoveredSlot == next) return;
+            var prev = hoveredSlot;
+            hoveredSlot = next;
+            if (prev != null) Apply(prev);
+            if (next != null) Apply(next);
+        }
+
         private void Apply(Slot slot)
         {
-            if (slot == null || clearing) return;
-            var text = slot.textComponent;
-            if (text == null || slot.sliderComponent == null) return;
+            if (slot == null) return;
+            if (slot.sliderComponent == null) return;
 
             var item = slot.itemInstance;
             if (slot.IsEmpty || item == null || item.Amount != 1 || item.BaseItemMaxUses <= 1)
             {
-                RestoreColor(text);
+                HideLabel(slot);
                 return;
             }
 
-            bool battery = IsBattery(item);
-            float ratio = Mathf.Clamp01(item.NormalizedUses);
-            int remaining = battery ? 0 : Durability.GetEffectiveRemainingUses(item, slot is Slot_Equip);
-            bool low = ratio <= 0.25f || (!battery && remaining <= 5);
-            bool show = mode.Value == DurabilityDisplayMode.Always || low || IsHeld(slot);
+            bool isHovered = slot == hoveredSlot;
+            DurabilityDisplayMode currentMode = mode.Value;
+            bool show;
+            if (currentMode == DurabilityDisplayMode.Hover)
+                show = isHovered;
+            else if (currentMode == DurabilityDisplayMode.Always)
+                show = true;
+            else
+            {
+                float ratio = Mathf.Clamp01(item.NormalizedUses);
+                bool battery = IsBattery(item);
+                int remCheck = battery ? 0 : Durability.GetEffectiveRemainingUses(item);
+                bool low = ratio <= 0.25f || (!battery && remCheck <= 5);
+                show = isHovered || IsHeld(slot) || low;
+            }
 
             if (!show)
             {
-                RestoreColor(text);
+                HideLabel(slot);
                 return;
             }
 
-            if (touchedSet.Add(slot)) touched.Add(slot);
-            string value = battery ? Percent(Mathf.RoundToInt(ratio * 100f)) : Number(remaining);
-            if (text.text != value) text.text = value;
+            bool isBattery = IsBattery(item);
+            string value = isBattery
+                ? Percent(Mathf.RoundToInt(Mathf.Clamp01(item.NormalizedUses) * 100f))
+                : Number(Durability.GetEffectiveRemainingUses(item));
 
-            if (!originalColors.ContainsKey(text)) originalColors[text] = text.color;
-            if (low)
-            {
-                float t = battery || remaining > 2 ? Mathf.Clamp01((0.25f - ratio) / 0.15f) : 1f;
-                text.color = Color.Lerp(LowStartColor, LowEndColor, t);
-            }
-            else
-            {
-                text.color = originalColors[text];
-            }
+            Text label = GetOrCreateLabel(slot);
+            if (label == null) return;
+            if (!label.gameObject.activeSelf) label.gameObject.SetActive(true);
+            if (label.text != value) label.text = value;
         }
 
-        private void RestoreColor(Text text)
+        private void HideLabel(Slot slot)
         {
-            Color original;
-            if (originalColors.TryGetValue(text, out original) && text.color != original)
-                text.color = original;
+            Text label;
+            if (labels.TryGetValue(slot, out label) && label != null && label.gameObject.activeSelf)
+                label.gameObject.SetActive(false);
+        }
+
+        private Text GetOrCreateLabel(Slot slot)
+        {
+            Text existing;
+            if (labels.TryGetValue(slot, out existing))
+            {
+                if (existing != null) return existing;
+                labels.Remove(slot);
+            }
+
+            var go = new GameObject("RaftQoL_DurabilityText", typeof(RectTransform));
+            go.transform.SetParent(slot.transform, false);
+            var rect = (RectTransform)go.transform;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.zero;
+            rect.pivot = Vector2.zero;
+            rect.anchoredPosition = new Vector2(4f, 6f);
+            rect.sizeDelta = new Vector2(48f, 18f);
+
+            var text = go.AddComponent<Text>();
+            text.raycastTarget = false;
+            text.alignment = TextAnchor.LowerLeft;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.color = LabelColor;
+
+            Font font = slot.textComponent != null ? slot.textComponent.font : null;
+            if (font == null)
+            {
+                if (fallbackFont == null) fallbackFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                font = fallbackFont;
+            }
+            text.font = font;
+
+            int baseSize = slot.textComponent != null && slot.textComponent.fontSize > 0 ? slot.textComponent.fontSize : 15;
+            text.fontSize = Mathf.Clamp(Mathf.RoundToInt(baseSize * 0.72f), 10, 12);
+            text.fontStyle = FontStyle.Normal;
+
+            var outline = go.AddComponent<Outline>();
+            outline.effectColor = OutlineColor;
+            outline.effectDistance = new Vector2(0.8f, -0.8f);
+
+            labels[slot] = text;
+            return text;
         }
 
         private static bool IsHeld(Slot slot)
@@ -210,10 +265,41 @@ namespace RaftQoL.Features.Hud
 
             private static void Postfix(Hotbar __instance, Slot __state)
             {
-                if (instance == null) return;
-                if (__state != null) __state.RefreshComponents();
+                var self = instance;
+                if (self == null) return;
+                if (__state != null) self.Apply(__state);
                 if (__instance.selectedSlot != null && __instance.selectedSlot != __state)
-                    __instance.selectedSlot.RefreshComponents();
+                    self.Apply(__instance.selectedSlot);
+            }
+        }
+
+        [HarmonyPatch(typeof(global::Inventory), nameof(global::Inventory.HoverEnter))]
+        private static class HoverEnterPatch
+        {
+            private static void Postfix(Slot slot)
+            {
+                var self = instance;
+                if (self != null) self.SetHovered(slot);
+            }
+        }
+
+        [HarmonyPatch(typeof(global::Inventory), nameof(global::Inventory.HoverExit))]
+        private static class HoverExitPatch
+        {
+            private static void Postfix(Slot slot)
+            {
+                var self = instance;
+                if (self != null && self.hoveredSlot == slot) self.SetHovered(null);
+            }
+        }
+
+        [HarmonyPatch(typeof(global::Inventory), nameof(global::Inventory.OnMenuClose))]
+        private static class MenuClosePatch
+        {
+            private static void Postfix()
+            {
+                var self = instance;
+                if (self != null) self.SetHovered(null);
             }
         }
     }

@@ -82,20 +82,26 @@ namespace RaftQoL.Core.Locales
             { "setting.HUD.LookAtInfo.Info line Y", "注视信息 Y 坐标" },
             { "setting.HUD.LookAtInfo.Info line size", "注视信息字号" },
 
-            { "feature.StatusBarColors.name", "饥饿与口渴条变色" },
+            { "feature.StatusBarColors.name", "状态栏渐变、百分比与氧气条" },
+            { "setting.HUD.StatusBarColors.Show percentages", "显示状态条百分比" },
+            { "setting.HUD.StatusBarColors.Bottom-left oxygen bar", "氧气条整合至左下角" },
 
             { "feature.DurabilityDisplay.name", "耐久剩余次数显示" },
             { "setting.HUD.DurabilityDisplay.Display mode", "显示模式" },
-            { "enum.DurabilityDisplayMode.Smart", "仅手持或低耐久" },
+            { "enum.DurabilityDisplayMode.Hover", "仅鼠标悬停" },
+            { "enum.DurabilityDisplayMode.Smart", "悬停 / 手持 / 低耐久" },
             { "enum.DurabilityDisplayMode.Always", "常驻显示" },
 
-            { "feature.LowOxygenAlert.name", "低氧警示与语音提醒" },
+            { "feature.LowOxygenAlert.name", "低氧与状态预警提醒" },
             { "setting.HUD.LowOxygenAlert.Red edge vignette", "低氧边缘红光闪烁" },
+            { "setting.HUD.LowOxygenAlert.Survival warning vignette", "饥饿/口渴临近惩罚线黄光提醒" },
             { "setting.HUD.LowOxygenAlert.Voice warning", "低氧语音提醒" },
             { "setting.HUD.LowOxygenAlert.Voice language", "语音语言" },
             { "enum.OxygenVoiceLanguage.Chinese", "中文" },
             { "enum.OxygenVoiceLanguage.English", "英文" },
             { "setting.HUD.LowOxygenAlert.Voice volume", "语音音量" },
+
+            { "feature.RmlChineseFont.name", "RML 界面中文字体修复" },
 
             // Inventory
             { "feature.KeepInventory.name", "死亡保留物品" },
@@ -103,7 +109,7 @@ namespace RaftQoL.Core.Locales
             { "setting.Inventory.KeepInventory.Also in Hardcore", "在硬核模式中也生效" },
 
             { "feature.SmartInventory.name", "智能背包管理" },
-            { "setting.Inventory.SmartInventory.Backpack first", "材料优先放入背包" },
+            { "setting.Inventory.SmartInventory.Backpack first", "所有新拾取物品优先放入背包" },
             { "setting.Inventory.SmartInventory.Refill hand", "自动补充手持物品" },
             { "setting.Inventory.SmartInventory.Refill from chests", "背包耗尽时从附近箱子补充" },
             { "setting.Inventory.SmartInventory.Chest range", "补货箱子范围（米）" },
@@ -144,11 +150,18 @@ namespace RaftQoL.Core.Locales
             { "setting.Storage.QuickDeposit.Include hotbar", "同时存入快捷栏物品" },
             { "setting.Storage.QuickDeposit.Show summary", "显示存物统计提示" },
 
+            { "feature.ChestQuickInteract.name", "箱子快捷取放" },
+            { "setting.Storage.ChestQuickInteract.Hold right-click repeat", "按住右键连续取放" },
+            { "setting.Storage.ChestQuickInteract.Hold delay", "长按触发延迟（秒）" },
+            { "setting.Storage.ChestQuickInteract.Repeat interval", "连续取放间隔（秒）" },
+
             // Item Tooltips
             { "tooltip.food", "饥饿 +{0}{1}" },
             { "tooltip.water", "口渴 +{0}{1}" },
             { "tooltip.raw", "生食" },
             { "tooltip.durability", "耐久 {0}" },
+            { "tooltip.durability_live", "耐久 {0}/{1}" },
+            { "tooltip.battery", "电量 {0}%" },
             { "tooltip.cooks_into", "可烹饪为 {0}（{1}秒）" },
 
             // Look-at Info

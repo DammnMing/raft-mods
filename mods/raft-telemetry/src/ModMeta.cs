@@ -10,7 +10,7 @@ namespace RaftTelemetry
         public const string Name = "Raft Telemetry";
         public const string DisplayNameZh = "木筏性能监测";
         public const string Slug = "raft-telemetry";
-        public const string Version = "0.1.2";
+        public const string Version = "0.1.3";
     }
 
     internal sealed class TelemetryConfig
