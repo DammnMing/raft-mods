@@ -10,6 +10,13 @@ namespace RaftAutomation.Ui
 {
     internal sealed class InteractionController
     {
+        private sealed class BadgeVisual
+        {
+            public GameObject Root;
+            public Image Bg;
+            public Text Label;
+        }
+
         private const float RayDistance = 4.5f;
         private const float MachineBadgeVisibleDistSqr = 64.0f; // 8m 内显示
 
@@ -19,13 +26,17 @@ namespace RaftAutomation.Ui
         private readonly AutomationSync sync;
         private readonly AudioFeedback audio;
 
-        private readonly Dictionary<CookingTable_Recipe_UI, GameObject> highlightBadges = new Dictionary<CookingTable_Recipe_UI, GameObject>();
+        private readonly Dictionary<CookingTable_Recipe_UI, BadgeVisual> highlightBadges = new Dictionary<CookingTable_Recipe_UI, BadgeVisual>();
         private readonly HashSet<CookingTable_Recipe_UI> desiredHighlighted = new HashSet<CookingTable_Recipe_UI>();
         private readonly List<CookingTable_Recipe_UI> staleUis = new List<CookingTable_Recipe_UI>();
 
-        private readonly Dictionary<uint, GameObject> machineBadges = new Dictionary<uint, GameObject>();
+        private readonly Dictionary<uint, BadgeVisual> machineBadges = new Dictionary<uint, BadgeVisual>();
         private readonly HashSet<uint> desiredMachines = new HashSet<uint>();
         private readonly List<uint> staleMachineIds = new List<uint>();
+
+        private readonly Dictionary<uint, BadgeVisual> chestBadges = new Dictionary<uint, BadgeVisual>();
+        private readonly HashSet<uint> desiredChests = new HashSet<uint>();
+        private readonly List<uint> staleChestIds = new List<uint>();
 
         private readonly RaycastHit[] hitBuffer = new RaycastHit[16];
 
@@ -33,6 +44,9 @@ namespace RaftAutomation.Ui
         private float nextCamLookupTime;
         private float nextHoverCheckTime;
         private float nextHighlightSyncTime;
+
+        private uint selectedChestId;
+        private Storage_Small selectedChestRef;
 
         private static bool suppressUseItemThisFrame;
 
@@ -91,15 +105,20 @@ namespace RaftAutomation.Ui
 
             if (!ModMeta.IsInWorld())
             {
+                ExitBindMode(false);
                 HideHud();
                 return;
             }
 
+            if (selectedChestId != 0 && (selectedChestRef == null || settingsOpen || CanvasHelper.ActiveMenu != MenuType.None || Input.GetKeyDown(KeyCode.Escape)))
+                ExitBindMode(true);
+
             if (Time.unscaledTime >= nextHighlightSyncTime)
             {
-                nextHighlightSyncTime = Time.unscaledTime + 1.0f;
+                nextHighlightSyncTime = Time.unscaledTime + 0.8f;
                 SyncRecipeHighlights();
                 SyncMachineBadges();
+                SyncChestBadges();
             }
 
             UpdateBillboardRotations();
@@ -130,7 +149,15 @@ namespace RaftAutomation.Ui
                 return;
             }
 
-            if (shiftHeld && config.ToggleWithShiftRightClick)
+            if (selectedChestId != 0)
+            {
+                if (Time.unscaledTime >= nextHoverCheckTime)
+                {
+                    nextHoverCheckTime = Time.unscaledTime + 0.1f;
+                    UpdateBindModePrompt();
+                }
+            }
+            else if (shiftHeld && config.ToggleWithShiftRightClick)
             {
                 if (Time.unscaledTime >= nextHoverCheckTime)
                 {
@@ -144,6 +171,14 @@ namespace RaftAutomation.Ui
             }
         }
 
+        private void ExitBindMode(bool dirty)
+        {
+            if (selectedChestId == 0 && selectedChestRef == null) return;
+            selectedChestId = 0;
+            selectedChestRef = null;
+            if (dirty) MarkHighlightsDirty();
+        }
+
         private void UpdateBillboardRotations()
         {
             Camera cam = GetMainCamera();
@@ -152,16 +187,22 @@ namespace RaftAutomation.Ui
             Quaternion camRot = cam.transform.rotation;
             Vector3 camPos = cam.transform.position;
 
-            foreach (KeyValuePair<CookingTable_Recipe_UI, GameObject> kv in highlightBadges)
+            foreach (KeyValuePair<CookingTable_Recipe_UI, BadgeVisual> kv in highlightBadges)
             {
-                GameObject go = kv.Value;
+                GameObject go = kv.Value != null ? kv.Value.Root : null;
                 if (go != null && go.activeSelf)
                     go.transform.rotation = camRot;
             }
 
-            foreach (KeyValuePair<uint, GameObject> kv in machineBadges)
+            UpdateDistanceAndBillboard(machineBadges, camPos, camRot);
+            UpdateDistanceAndBillboard(chestBadges, camPos, camRot);
+        }
+
+        private static void UpdateDistanceAndBillboard(Dictionary<uint, BadgeVisual> map, Vector3 camPos, Quaternion camRot)
+        {
+            foreach (KeyValuePair<uint, BadgeVisual> kv in map)
             {
-                GameObject go = kv.Value;
+                GameObject go = kv.Value != null ? kv.Value.Root : null;
                 if (go == null) continue;
                 bool visible = (go.transform.position - camPos).sqrMagnitude <= MachineBadgeVisibleDistSqr;
                 if (go.activeSelf != visible)
@@ -186,11 +227,105 @@ namespace RaftAutomation.Ui
             }
 
             MachineEntry entry;
-            if (RaycastMachine(ray, out entry))
+            float machineDist;
+            bool hitMachine = RaycastMachine(ray, out entry, out machineDist);
+
+            Storage_Small chest;
+            float chestDist;
+            bool hitChest = RaycastChest(ray, out chest, out chestDist);
+
+            if (selectedChestId != 0)
+            {
+                if (hitMachine && (!hitChest || machineDist <= chestDist + 0.1f))
+                {
+                    suppressUseItemThisFrame = true;
+                    HandleBindMachineClick(entry);
+                    return;
+                }
+
+                if (hitChest)
+                {
+                    suppressUseItemThisFrame = true;
+                    if (chest.ObjectIndex == selectedChestId)
+                    {
+                        ExitBindMode(true);
+                        if (config.PlaySound) audio.Play(false);
+                        ShowToast("⚙ 已退出箱子绑定模式", 1.8f);
+                    }
+                    else
+                    {
+                        selectedChestId = chest.ObjectIndex;
+                        selectedChestRef = chest;
+                        if (config.PlaySound) audio.Play(true);
+                        ShowToast("⚙ 已切换绑定箱子，请继续 Shift+右键 点机器（Esc 退出）", 2.4f);
+                        MarkHighlightsDirty();
+                    }
+                    return;
+                }
+
+                suppressUseItemThisFrame = true;
+                ExitBindMode(true);
+                if (config.PlaySound) audio.Play(false);
+                ShowToast("⚙ 已退出箱子绑定模式", 1.8f);
+                return;
+            }
+
+            if (hitChest && (!hitMachine || chestDist <= machineDist))
+            {
+                suppressUseItemThisFrame = true;
+                selectedChestId = chest.ObjectIndex;
+                selectedChestRef = chest;
+                if (config.PlaySound) audio.Play(true);
+                ShowToast("⚙ 已选中箱子，请 Shift+右键 点机器完成绑定（再点此箱子/空处或 Esc 退出）", 2.6f);
+                MarkHighlightsDirty();
+                return;
+            }
+
+            if (hitMachine)
             {
                 suppressUseItemThisFrame = true;
                 ToggleMachine(entry);
             }
+        }
+
+        private void HandleBindMachineClick(MachineEntry entry)
+        {
+            if (selectedChestRef == null || selectedChestId == 0)
+            {
+                ExitBindMode(true);
+                return;
+            }
+
+            float maxDist = config.MaxBindDistance;
+            if (entry.Transform != null && (entry.Transform.position - selectedChestRef.transform.position).sqrMagnitude > maxDist * maxDist)
+            {
+                if (config.PlaySound) audio.Play(false);
+                ShowToast("距离过远（超过 " + maxDist.ToString("0") + "m 绑定上限）", 2.0f);
+                return;
+            }
+
+            bool autoActivated;
+            BindingOpResult res = sync.ToggleMachineChestBinding(entry.ObjectIndex, selectedChestId, out autoActivated);
+            string machineName = MachineRegistry.GetDisplayName(entry.Kind);
+            int count = store.GetBoundChestCount(entry.ObjectIndex);
+
+            if (res == BindingOpResult.MachineFull)
+            {
+                if (config.PlaySound) audio.Play(false);
+                ShowToast("✕ " + machineName + " 已绑满 2 个箱子，请先解绑后再试", 2.4f);
+            }
+            else if (res == BindingOpResult.Unbound)
+            {
+                if (config.PlaySound) audio.Play(false);
+                ShowToast("⚙ 已解绑：" + machineName + "（当前 " + count + "/2）", 2.0f);
+            }
+            else
+            {
+                if (config.PlaySound) audio.Play(true);
+                string suffix = autoActivated ? "，箱子已自动设为输入输出" : "";
+                ShowToast("★ 已绑定：" + machineName + "（" + count + "/2）" + suffix, 2.2f);
+            }
+            MarkHighlightsDirty();
         }
 
         private void ToggleRecipeUi(CookingTable_Recipe_UI recipeUi)
@@ -250,6 +385,30 @@ namespace RaftAutomation.Ui
             MarkHighlightsDirty();
         }
 
+        private void UpdateBindModePrompt()
+        {
+            Camera cam = GetMainCamera();
+            if (cam == null) { HideHud(); return; }
+
+            Ray ray = new Ray(cam.transform.position, cam.transform.forward);
+            MachineEntry entry;
+            float mDist;
+            if (RaycastMachine(ray, out entry, out mDist))
+            {
+                string name = MachineRegistry.GetDisplayName(entry.Kind);
+                int count = store.GetBoundChestCount(entry.ObjectIndex);
+                if (store.IsBound(entry.ObjectIndex, selectedChestId))
+                    ShowHud("绑定模式 | Shift+右键 解绑 " + name + "（当前 " + count + "/2）");
+                else if (count >= WorldStateStore.MaxBoundChestsPerMachine)
+                    ShowHud("绑定模式 | " + name + " 已满 2/2，请先解绑其他箱子");
+                else
+                    ShowHud("绑定模式 | Shift+右键 绑定到 " + name + "（当前 " + count + "/2）");
+                return;
+            }
+
+            ShowHud("绑定模式中：Shift+右键 点机器绑定/解绑 | 点原箱/空处或 Esc 退出");
+        }
+
         private void UpdateHoverPrompt()
         {
             Camera cam = GetMainCamera();
@@ -276,11 +435,26 @@ namespace RaftAutomation.Ui
             }
 
             MachineEntry entry;
-            if (RaycastMachine(ray, out entry))
+            float machineDist;
+            bool hitMachine = RaycastMachine(ray, out entry, out machineDist);
+
+            Storage_Small chest;
+            float chestDist;
+            bool hitChest = RaycastChest(ray, out chest, out chestDist);
+
+            if (hitChest && (!hitMachine || chestDist <= machineDist))
+            {
+                string roleLabel = GetChestRoleLabel(store.GetChestRole(chest.ObjectIndex));
+                ShowHud("[右键] 选中箱子绑定机器（当前状态：" + roleLabel + "）");
+                return;
+            }
+
+            if (hitMachine)
             {
                 bool enabled = MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store);
                 string name = MachineRegistry.GetDisplayName(entry.Kind);
-                ShowHud("[右键] " + name + "自动化（当前：" + (enabled ? "开启" : "关闭") + "）");
+                int boundCount = store.GetBoundChestCount(entry.ObjectIndex);
+                ShowHud("[右键] " + name + "自动化（" + (enabled ? "开启" : "关闭") + " | 绑箱 " + boundCount + "/2）");
                 return;
             }
 
@@ -331,13 +505,39 @@ namespace RaftAutomation.Ui
             return best;
         }
 
-        private bool RaycastMachine(Ray ray, out MachineEntry entry)
+        private bool RaycastChest(Ray ray, out Storage_Small chest, out float bestDist)
         {
-            entry = default(MachineEntry);
+            chest = null;
+            bestDist = float.MaxValue;
             int count = Physics.RaycastNonAlloc(ray, hitBuffer, RayDistance, ~0, QueryTriggerInteraction.Collide);
             if (count <= 0) return false;
 
-            float bestDist = float.MaxValue;
+            bool found = false;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = hitBuffer[i];
+                if (hit.collider == null || hit.distance >= bestDist) continue;
+
+                Storage_Small cand = hit.collider.GetComponentInParent<Storage_Small>();
+                if (cand == null || cand.ObjectIndex == 0) continue;
+                Inventory inv = cand.GetInventoryReference();
+                if (inv == null || inv is Inventory_Trashcan) continue;
+
+                bestDist = hit.distance;
+                chest = cand;
+                found = true;
+            }
+
+            return found;
+        }
+
+        private bool RaycastMachine(Ray ray, out MachineEntry entry, out float bestDist)
+        {
+            entry = default(MachineEntry);
+            bestDist = float.MaxValue;
+            int count = Physics.RaycastNonAlloc(ray, hitBuffer, RayDistance, ~0, QueryTriggerInteraction.Collide);
+            if (count <= 0) return false;
+
             bool found = false;
 
             for (int i = 0; i < count; i++)
@@ -458,11 +658,11 @@ namespace RaftAutomation.Ui
             }
 
             staleUis.Clear();
-            foreach (KeyValuePair<CookingTable_Recipe_UI, GameObject> kv in highlightBadges)
+            foreach (KeyValuePair<CookingTable_Recipe_UI, BadgeVisual> kv in highlightBadges)
             {
                 if (kv.Key == null || !desiredHighlighted.Contains(kv.Key))
                 {
-                    if (kv.Value != null) Object.Destroy(kv.Value);
+                    if (kv.Value != null && kv.Value.Root != null) Object.Destroy(kv.Value.Root);
                     staleUis.Add(kv.Key);
                 }
             }
@@ -480,25 +680,32 @@ namespace RaftAutomation.Ui
         private void SyncMachineBadges()
         {
             desiredMachines.Clear();
+            bool inBindMode = selectedChestId != 0;
 
-            if (config.Enabled && config.ShowMachineBadges)
+            if (config.Enabled && (config.ShowMachineBadges || inBindMode))
             {
                 foreach (KeyValuePair<uint, MachineEntry> kv in registry.AllMachines)
                 {
                     MachineEntry entry = kv.Value;
                     if (entry.Component == null || entry.Transform == null) continue;
-                    if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer) continue;
-                    if (MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store))
+                    if (inBindMode)
+                    {
                         desiredMachines.Add(entry.ObjectIndex);
+                    }
+                    else if (entry.Kind != MachineKind.CookingPot && entry.Kind != MachineKind.Juicer
+                        && MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store))
+                    {
+                        desiredMachines.Add(entry.ObjectIndex);
+                    }
                 }
             }
 
             staleMachineIds.Clear();
-            foreach (KeyValuePair<uint, GameObject> kv in machineBadges)
+            foreach (KeyValuePair<uint, BadgeVisual> kv in machineBadges)
             {
-                if (kv.Value == null || !desiredMachines.Contains(kv.Key))
+                if (kv.Value == null || kv.Value.Root == null || !desiredMachines.Contains(kv.Key))
                 {
-                    if (kv.Value != null) Object.Destroy(kv.Value);
+                    if (kv.Value != null && kv.Value.Root != null) Object.Destroy(kv.Value.Root);
                     staleMachineIds.Add(kv.Key);
                 }
             }
@@ -507,21 +714,172 @@ namespace RaftAutomation.Ui
 
             foreach (uint id in desiredMachines)
             {
-                if (machineBadges.ContainsKey(id)) continue;
                 MachineEntry entry;
                 if (!registry.TryGetMachine(id, out entry) || entry.Transform == null) continue;
 
-                Vector3 worldPos = ComputeMachineBadgePosition(entry);
-                Vector3 localOffset = entry.Transform.InverseTransformPoint(worldPos);
-                GameObject badge = CreateWorldBadge(entry.Transform, localOffset, "⚙ 自动中",
-                    new Color(0.12f, 0.18f, 0.24f, 0.90f), new Color(0.98f, 0.85f, 0.40f, 1f), 140f, 34f);
-                machineBadges[id] = badge;
+                string text;
+                Color bgColor;
+                Color textColor;
+                int boundCount = store.GetBoundChestCount(id);
+
+                if (inBindMode)
+                {
+                    if (store.IsBound(id, selectedChestId))
+                    {
+                        text = "★ 已绑定 (" + boundCount + "/2)";
+                        bgColor = new Color(0.14f, 0.45f, 0.24f, 0.94f);
+                        textColor = Color.white;
+                    }
+                    else if (boundCount >= WorldStateStore.MaxBoundChestsPerMachine)
+                    {
+                        text = "✕ 已满 (2/2)";
+                        bgColor = new Color(0.48f, 0.16f, 0.16f, 0.92f);
+                        textColor = Color.white;
+                    }
+                    else
+                    {
+                        text = "○ 可绑定 (" + boundCount + "/2)";
+                        bgColor = new Color(0.16f, 0.24f, 0.34f, 0.92f);
+                        textColor = new Color(0.92f, 0.95f, 1f, 1f);
+                    }
+                }
+                else if (boundCount == 0)
+                {
+                    text = "⚙ 未绑箱";
+                    bgColor = new Color(0.28f, 0.20f, 0.10f, 0.90f);
+                    textColor = new Color(1.0f, 0.72f, 0.28f, 1f);
+                }
+                else
+                {
+                    text = "⚙ 自动中";
+                    bgColor = new Color(0.12f, 0.18f, 0.24f, 0.90f);
+                    textColor = new Color(0.98f, 0.85f, 0.40f, 1f);
+                }
+
+                BadgeVisual visual;
+                if (!machineBadges.TryGetValue(id, out visual) || visual == null || visual.Root == null)
+                {
+                    Vector3 worldPos = ComputeTransformBadgePosition(entry.Transform);
+                    Vector3 localOffset = entry.Transform.InverseTransformPoint(worldPos);
+                    visual = CreateWorldBadge(entry.Transform, localOffset, text, bgColor, textColor, 166f, 34f);
+                    machineBadges[id] = visual;
+                }
+                else
+                {
+                    UpdateWorldBadge(visual, text, bgColor, textColor);
+                }
             }
         }
 
-        private static Vector3 ComputeMachineBadgePosition(MachineEntry entry)
+        private void SyncChestBadges()
         {
-            Renderer[] rends = entry.Transform.GetComponentsInChildren<Renderer>();
+            desiredChests.Clear();
+            List<Storage_Small> all = StorageManager.allStorages;
+            Dictionary<uint, Storage_Small> chestLookup = null;
+
+            if (config.Enabled && (config.ShowMachineBadges || selectedChestId != 0) && all != null)
+            {
+                chestLookup = new Dictionary<uint, Storage_Small>(all.Count);
+                for (int i = 0; i < all.Count; i++)
+                {
+                    Storage_Small c = all[i];
+                    if (c == null || c.ObjectIndex == 0) continue;
+                    Inventory inv = c.GetInventoryReference();
+                    if (inv == null || inv is Inventory_Trashcan) continue;
+
+                    ChestRole role = store.GetChestRole(c.ObjectIndex);
+                    bool isSelected = (c.ObjectIndex == selectedChestId);
+                    bool hasBound = store.HasAnyBoundMachine(c.ObjectIndex);
+                    if (isSelected || role != ChestRole.None || hasBound)
+                    {
+                        desiredChests.Add(c.ObjectIndex);
+                        chestLookup[c.ObjectIndex] = c;
+                    }
+                }
+            }
+
+            staleChestIds.Clear();
+            foreach (KeyValuePair<uint, BadgeVisual> kv in chestBadges)
+            {
+                if (kv.Value == null || kv.Value.Root == null || !desiredChests.Contains(kv.Key))
+                {
+                    if (kv.Value != null && kv.Value.Root != null) Object.Destroy(kv.Value.Root);
+                    staleChestIds.Add(kv.Key);
+                }
+            }
+            for (int i = 0; i < staleChestIds.Count; i++)
+                chestBadges.Remove(staleChestIds[i]);
+
+            if (chestLookup == null) return;
+
+            foreach (uint cid in desiredChests)
+            {
+                Storage_Small chest;
+                if (!chestLookup.TryGetValue(cid, out chest) || chest == null) continue;
+
+                string text;
+                Color bgColor;
+                Color textColor = Color.white;
+
+                if (cid == selectedChestId)
+                {
+                    text = "★ 选中箱子";
+                    bgColor = new Color(0.68f, 0.48f, 0.10f, 0.95f);
+                }
+                else
+                {
+                    ChestRole role = store.GetChestRole(cid);
+                    switch (role)
+                    {
+                        case ChestRole.Input:
+                            text = "⬇ 输入";
+                            bgColor = new Color(0.15f, 0.36f, 0.62f, 0.90f);
+                            break;
+                        case ChestRole.Output:
+                            text = "⬆ 输出";
+                            bgColor = new Color(0.15f, 0.46f, 0.28f, 0.90f);
+                            break;
+                        case ChestRole.InputOutput:
+                            text = "⇅ 输入输出";
+                            bgColor = new Color(0.55f, 0.42f, 0.12f, 0.90f);
+                            break;
+                        default:
+                            text = "⏸ 已停用";
+                            bgColor = new Color(0.24f, 0.26f, 0.29f, 0.88f);
+                            textColor = new Color(0.82f, 0.84f, 0.86f, 1f);
+                            break;
+                    }
+                }
+
+                BadgeVisual visual;
+                if (!chestBadges.TryGetValue(cid, out visual) || visual == null || visual.Root == null)
+                {
+                    Vector3 worldPos = ComputeTransformBadgePosition(chest.transform);
+                    Vector3 localOffset = chest.transform.InverseTransformPoint(worldPos);
+                    visual = CreateWorldBadge(chest.transform, localOffset, text, bgColor, textColor, 148f, 32f);
+                    chestBadges[cid] = visual;
+                }
+                else
+                {
+                    UpdateWorldBadge(visual, text, bgColor, textColor);
+                }
+            }
+        }
+
+        private static string GetChestRoleLabel(ChestRole role)
+        {
+            switch (role)
+            {
+                case ChestRole.Input: return "输入";
+                case ChestRole.Output: return "输出";
+                case ChestRole.InputOutput: return "输入输出";
+                default: return "普通";
+            }
+        }
+
+        private static Vector3 ComputeTransformBadgePosition(Transform tr)
+        {
+            Renderer[] rends = tr.GetComponentsInChildren<Renderer>();
             if (rends != null && rends.Length > 0)
             {
                 Bounds combined = rends[0].bounds;
@@ -532,10 +890,22 @@ namespace RaftAutomation.Ui
                 }
                 return new Vector3(combined.center.x, combined.max.y + 0.22f, combined.center.z);
             }
-            return entry.Transform.position + new Vector3(0f, 1.25f, 0f);
+            return tr.position + new Vector3(0f, 1.25f, 0f);
         }
 
-        private static GameObject CreateWorldBadge(
+        private static void UpdateWorldBadge(BadgeVisual visual, string text, Color bgColor, Color textColor)
+        {
+            if (visual == null) return;
+            if (visual.Bg != null && visual.Bg.color != bgColor)
+                visual.Bg.color = bgColor;
+            if (visual.Label != null)
+            {
+                if (visual.Label.text != text) visual.Label.text = text;
+                if (visual.Label.color != textColor) visual.Label.color = textColor;
+            }
+        }
+
+        private static BadgeVisual CreateWorldBadge(
             Transform parent,
             Vector3 localOffset,
             string text,
@@ -577,7 +947,7 @@ namespace RaftAutomation.Ui
             label.text = text;
             label.raycastTarget = false;
 
-            return root;
+            return new BadgeVisual { Root = root, Bg = bg, Label = label };
         }
 
         private void ShowToast(string msg, float seconds)
@@ -661,19 +1031,28 @@ namespace RaftAutomation.Ui
 
         public void ClearHighlights()
         {
-            foreach (KeyValuePair<CookingTable_Recipe_UI, GameObject> kv in highlightBadges)
+            ExitBindMode(false);
+
+            foreach (KeyValuePair<CookingTable_Recipe_UI, BadgeVisual> kv in highlightBadges)
             {
-                if (kv.Value != null) Object.Destroy(kv.Value);
+                if (kv.Value != null && kv.Value.Root != null) Object.Destroy(kv.Value.Root);
             }
             highlightBadges.Clear();
             desiredHighlighted.Clear();
 
-            foreach (KeyValuePair<uint, GameObject> kv in machineBadges)
+            foreach (KeyValuePair<uint, BadgeVisual> kv in machineBadges)
             {
-                if (kv.Value != null) Object.Destroy(kv.Value);
+                if (kv.Value != null && kv.Value.Root != null) Object.Destroy(kv.Value.Root);
             }
             machineBadges.Clear();
             desiredMachines.Clear();
+
+            foreach (KeyValuePair<uint, BadgeVisual> kv in chestBadges)
+            {
+                if (kv.Value != null && kv.Value.Root != null) Object.Destroy(kv.Value.Root);
+            }
+            chestBadges.Clear();
+            desiredChests.Clear();
         }
 
         public void Dispose()

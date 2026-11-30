@@ -6,6 +6,21 @@ using UnityEngine;
 
 namespace RaftAutomation.Core
 {
+    internal enum ChestRole : byte
+    {
+        None = 0,
+        Input = 1,
+        Output = 2,
+        InputOutput = 3,
+    }
+
+    internal enum BindingOpResult
+    {
+        Bound = 0,
+        Unbound = 1,
+        MachineFull = 2,
+    }
+
     [Serializable]
     internal sealed class MachineOverrideEntry
     {
@@ -21,16 +36,36 @@ namespace RaftAutomation.Core
     }
 
     [Serializable]
+    internal sealed class ChestRoleEntry
+    {
+        public uint ChestObjectIndex;
+        public int Role;
+    }
+
+    [Serializable]
+    internal sealed class MachineBindingEntry
+    {
+        public uint MachineObjectIndex;
+        public List<uint> ChestObjectIndices = new List<uint>();
+    }
+
+    [Serializable]
     internal sealed class WorldStateData
     {
         public List<MachineOverrideEntry> MachineOverrides = new List<MachineOverrideEntry>();
         public List<RecipeBindingEntry> RecipeBindings = new List<RecipeBindingEntry>();
+        public List<ChestRoleEntry> ChestRoles = new List<ChestRoleEntry>();
+        public List<MachineBindingEntry> MachineBindings = new List<MachineBindingEntry>();
     }
 
     internal sealed class WorldStateStore
     {
+        public const int MaxBoundChestsPerMachine = 2;
+
         private readonly Dictionary<uint, bool> machineOverrides = new Dictionary<uint, bool>();
         private readonly Dictionary<uint, int> recipeBindings = new Dictionary<uint, int>();
+        private readonly Dictionary<uint, ChestRole> chestRoles = new Dictionary<uint, ChestRole>();
+        private readonly Dictionary<uint, List<uint>> machineBindings = new Dictionary<uint, List<uint>>();
 
         private string currentWorldKey = "";
         private bool dirty;
@@ -47,6 +82,130 @@ namespace RaftAutomation.Core
         public bool TryGetRecipeIndex(uint tableObjectIndex, out int recipeIndex)
         {
             return recipeBindings.TryGetValue(tableObjectIndex, out recipeIndex);
+        }
+
+        public ChestRole GetChestRole(uint chestObjectIndex)
+        {
+            ChestRole role;
+            return chestRoles.TryGetValue(chestObjectIndex, out role) ? role : ChestRole.None;
+        }
+
+        public void SetChestRole(uint chestObjectIndex, ChestRole role)
+        {
+            if (chestObjectIndex == 0) return;
+            if (role == ChestRole.None)
+                chestRoles.Remove(chestObjectIndex);
+            else
+                chestRoles[chestObjectIndex] = role;
+            MarkDirty();
+        }
+
+        public void GetBoundChests(uint machineObjectIndex, List<uint> results)
+        {
+            results.Clear();
+            List<uint> list;
+            if (machineBindings.TryGetValue(machineObjectIndex, out list) && list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                    results.Add(list[i]);
+            }
+        }
+
+        public int GetBoundChestCount(uint machineObjectIndex)
+        {
+            List<uint> list;
+            return machineBindings.TryGetValue(machineObjectIndex, out list) && list != null ? list.Count : 0;
+        }
+
+        public bool IsBound(uint machineObjectIndex, uint chestObjectIndex)
+        {
+            List<uint> list;
+            return machineBindings.TryGetValue(machineObjectIndex, out list) && list != null && list.Contains(chestObjectIndex);
+        }
+
+        public void CollectMachinesBoundToChest(uint chestObjectIndex, List<uint> results)
+        {
+            results.Clear();
+            if (chestObjectIndex == 0) return;
+            foreach (KeyValuePair<uint, List<uint>> kv in machineBindings)
+            {
+                if (kv.Value != null && kv.Value.Contains(chestObjectIndex))
+                    results.Add(kv.Key);
+            }
+        }
+
+        public bool HasAnyBoundMachine(uint chestObjectIndex)
+        {
+            if (chestObjectIndex == 0) return false;
+            foreach (KeyValuePair<uint, List<uint>> kv in machineBindings)
+            {
+                if (kv.Value != null && kv.Value.Contains(chestObjectIndex))
+                    return true;
+            }
+            return false;
+        }
+
+        public BindingOpResult ToggleBinding(uint machineObjectIndex, uint chestObjectIndex, out bool autoActivated)
+        {
+            autoActivated = false;
+            if (machineObjectIndex == 0 || chestObjectIndex == 0)
+                return BindingOpResult.MachineFull;
+
+            List<uint> list;
+            if (!machineBindings.TryGetValue(machineObjectIndex, out list) || list == null)
+            {
+                list = new List<uint>(MaxBoundChestsPerMachine);
+                machineBindings[machineObjectIndex] = list;
+            }
+
+            if (list.Remove(chestObjectIndex))
+            {
+                if (list.Count == 0)
+                    machineBindings.Remove(machineObjectIndex);
+                MarkDirty();
+                return BindingOpResult.Unbound;
+            }
+
+            if (list.Count >= MaxBoundChestsPerMachine)
+                return BindingOpResult.MachineFull;
+
+            list.Add(chestObjectIndex);
+            if (GetChestRole(chestObjectIndex) == ChestRole.None)
+            {
+                chestRoles[chestObjectIndex] = ChestRole.InputOutput;
+                autoActivated = true;
+            }
+            MarkDirty();
+            return BindingOpResult.Bound;
+        }
+
+        public void UnbindAllForChest(uint chestObjectIndex)
+        {
+            if (chestObjectIndex == 0) return;
+            List<uint> emptyMachines = null;
+            bool changed = false;
+
+            foreach (KeyValuePair<uint, List<uint>> kv in machineBindings)
+            {
+                if (kv.Value != null && kv.Value.Remove(chestObjectIndex))
+                {
+                    changed = true;
+                    if (kv.Value.Count == 0)
+                    {
+                        if (emptyMachines == null) emptyMachines = new List<uint>();
+                        emptyMachines.Add(kv.Key);
+                    }
+                }
+            }
+
+            if (emptyMachines != null)
+            {
+                for (int i = 0; i < emptyMachines.Count; i++)
+                    machineBindings.Remove(emptyMachines[i]);
+            }
+
+            if (changed)
+                MarkDirty();
         }
 
         public void SetOverride(uint objectIndex, bool enabled, bool isDefaultValue)
@@ -69,7 +228,12 @@ namespace RaftAutomation.Core
             MarkDirty();
         }
 
-        public void ApplySnapshot(List<MachineOverrideEntry> overrides, List<RecipeBindingEntry> bindings, bool markDirty)
+        public void ApplySnapshot(
+            List<MachineOverrideEntry> overrides,
+            List<RecipeBindingEntry> bindings,
+            List<ChestRoleEntry> roles,
+            List<MachineBindingEntry> mBindings,
+            bool markDirty)
         {
             machineOverrides.Clear();
             if (overrides != null)
@@ -93,11 +257,45 @@ namespace RaftAutomation.Core
                 }
             }
 
+            chestRoles.Clear();
+            if (roles != null)
+            {
+                for (int i = 0; i < roles.Count; i++)
+                {
+                    ChestRoleEntry r = roles[i];
+                    if (r != null && r.ChestObjectIndex != 0 && r.Role >= (int)ChestRole.Input && r.Role <= (int)ChestRole.InputOutput)
+                        chestRoles[r.ChestObjectIndex] = (ChestRole)r.Role;
+                }
+            }
+
+            machineBindings.Clear();
+            if (mBindings != null)
+            {
+                for (int i = 0; i < mBindings.Count; i++)
+                {
+                    MachineBindingEntry mb = mBindings[i];
+                    if (mb == null || mb.MachineObjectIndex == 0 || mb.ChestObjectIndices == null) continue;
+                    List<uint> list = new List<uint>(MaxBoundChestsPerMachine);
+                    for (int j = 0; j < mb.ChestObjectIndices.Count && list.Count < MaxBoundChestsPerMachine; j++)
+                    {
+                        uint cid = mb.ChestObjectIndices[j];
+                        if (cid != 0 && !list.Contains(cid))
+                            list.Add(cid);
+                    }
+                    if (list.Count > 0)
+                        machineBindings[mb.MachineObjectIndex] = list;
+                }
+            }
+
             if (markDirty)
                 MarkDirty();
         }
 
-        public void ExportSnapshot(List<MachineOverrideEntry> overrides, List<RecipeBindingEntry> bindings)
+        public void ExportSnapshot(
+            List<MachineOverrideEntry> overrides,
+            List<RecipeBindingEntry> bindings,
+            List<ChestRoleEntry> roles,
+            List<MachineBindingEntry> mBindings)
         {
             overrides.Clear();
             foreach (KeyValuePair<uint, bool> kv in machineOverrides)
@@ -106,12 +304,31 @@ namespace RaftAutomation.Core
             bindings.Clear();
             foreach (KeyValuePair<uint, int> kv in recipeBindings)
                 bindings.Add(new RecipeBindingEntry { TableObjectIndex = kv.Key, RecipeIndex = kv.Value });
+
+            roles.Clear();
+            foreach (KeyValuePair<uint, ChestRole> kv in chestRoles)
+            {
+                if (kv.Value != ChestRole.None)
+                    roles.Add(new ChestRoleEntry { ChestObjectIndex = kv.Key, Role = (int)kv.Value });
+            }
+
+            mBindings.Clear();
+            foreach (KeyValuePair<uint, List<uint>> kv in machineBindings)
+            {
+                if (kv.Value == null || kv.Value.Count == 0) continue;
+                MachineBindingEntry entry = new MachineBindingEntry { MachineObjectIndex = kv.Key };
+                for (int i = 0; i < kv.Value.Count; i++)
+                    entry.ChestObjectIndices.Add(kv.Value[i]);
+                mBindings.Add(entry);
+            }
         }
 
         public void LoadForCurrentWorld()
         {
             machineOverrides.Clear();
             recipeBindings.Clear();
+            chestRoles.Clear();
+            machineBindings.Clear();
             dirty = false;
             currentWorldKey = ResolveWorldKey();
             if (string.IsNullOrEmpty(currentWorldKey) || !Raft_Network.IsHost)
@@ -124,7 +341,7 @@ namespace RaftAutomation.Core
                 string json = File.ReadAllText(path, Encoding.UTF8);
                 WorldStateData data = JsonUtility.FromJson<WorldStateData>(json);
                 if (data != null)
-                    ApplySnapshot(data.MachineOverrides, data.RecipeBindings, false);
+                    ApplySnapshot(data.MachineOverrides, data.RecipeBindings, data.ChestRoles, data.MachineBindings, false);
             }
             catch (Exception ex)
             {
@@ -137,6 +354,8 @@ namespace RaftAutomation.Core
             FlushNow();
             machineOverrides.Clear();
             recipeBindings.Clear();
+            chestRoles.Clear();
+            machineBindings.Clear();
             currentWorldKey = "";
             dirty = false;
         }
@@ -163,7 +382,7 @@ namespace RaftAutomation.Core
                     Directory.CreateDirectory(dir);
 
                 WorldStateData data = new WorldStateData();
-                ExportSnapshot(data.MachineOverrides, data.RecipeBindings);
+                ExportSnapshot(data.MachineOverrides, data.RecipeBindings, data.ChestRoles, data.MachineBindings);
                 string json = JsonUtility.ToJson(data, true);
                 File.WriteAllText(path, json, new UTF8Encoding(false));
             }

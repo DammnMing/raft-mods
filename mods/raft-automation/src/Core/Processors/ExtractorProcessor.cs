@@ -35,32 +35,37 @@ namespace RaftAutomation.Core.Processors
         public static void ProcessBiofuel(
             Placeable_BiofuelExtractor bio,
             AutomationConfig config,
-            List<Storage_Small> chests)
+            List<Storage_Small> inputChests,
+            List<Storage_Small> outputChests)
         {
-            if (bio == null || chests == null || chests.Count == 0)
-                return;
+            if (bio == null) return;
 
-            TryHarvest(bio, config, chests);
-            TryFeedTank(bio.honeyTank, config, chests);
-            TryFeedTank(bio.processingTank, config, chests);
+            if (outputChests != null && outputChests.Count > 0)
+                TryHarvest(bio, outputChests);
+            if (inputChests != null && inputChests.Count > 0)
+            {
+                TryFeedTank(bio.honeyTank, config, inputChests);
+                TryFeedTank(bio.processingTank, config, inputChests);
+            }
         }
 
         public static void ProcessRecycler(
             Placeable_RecyclerExtractor recycler,
             AutomationConfig config,
-            List<Storage_Small> chests)
+            List<Storage_Small> inputChests,
+            List<Storage_Small> outputChests)
         {
-            if (recycler == null || chests == null || chests.Count == 0)
-                return;
+            if (recycler == null) return;
 
-            TryHarvest(recycler, config, chests);
-            TryFeedTank(recycler.processingTank, config, chests);
+            if (outputChests != null && outputChests.Count > 0)
+                TryHarvest(recycler, outputChests);
+            if (inputChests != null && inputChests.Count > 0)
+                TryFeedTank(recycler.processingTank, config, inputChests);
         }
 
         private static void TryHarvest(
             Placeable_Extractor extractor,
-            AutomationConfig config,
-            List<Storage_Small> chests)
+            List<Storage_Small> outputChests)
         {
             if (!extractor.CanHarvestOutputtedFuel() || extractor.itemTypeOnHarvest == null)
                 return;
@@ -68,7 +73,7 @@ namespace RaftAutomation.Core.Processors
             int harvestAmt = extractor.HarvestAmount();
             if (harvestAmt <= 0) return;
 
-            if (!ChestHelper.TryAddToTargets(chests, config.AllowPrimaryChestFallback, extractor.itemTypeOnHarvest, harvestAmt))
+            if (!ChestHelper.TryAddToOutputChests(outputChests, extractor.itemTypeOnHarvest, harvestAmt))
                 return;
 
             Network_Player hostPlayer = extractor.network != null ? extractor.network.GetLocalPlayer() : null;
@@ -84,16 +89,15 @@ namespace RaftAutomation.Core.Processors
         private static void TryFeedTank(
             Tank tank,
             AutomationConfig config,
-            List<Storage_Small> chests)
+            List<Storage_Small> inputChests)
         {
-            if (tank == null || tank.IsFull) return;
+            if (tank == null || tank.IsFull || inputChests == null || inputChests.Count == 0) return;
             EnsureFuelValueCache();
 
             List<Item_Base> acceptable = tank.acceptableTypes;
             if (acceptable == null || acceptable.Count == 0)
                 return;
 
-            int searchLimit = config.AllowPrimaryChestFallback ? chests.Count : 1;
             int guard = 0;
 
             while (!tank.IsFull && guard < 16)
@@ -103,9 +107,9 @@ namespace RaftAutomation.Core.Processors
                 Item_Base chosenItem = null;
                 int fuelValue = 0;
 
-                for (int c = 0; c < searchLimit; c++)
+                for (int c = 0; c < inputChests.Count; c++)
                 {
-                    Storage_Small cand = chests[c];
+                    Storage_Small cand = inputChests[c];
                     Item_Base found = ChestHelper.FindFirstMatchingItemInSlotOrder(
                         cand,
                         config.ReserveCount,

@@ -17,6 +17,9 @@ namespace RaftAutomation.Net
         FullState = 2,
         ToggleMachine = 3,
         ToggleRecipe = 4,
+        SetChestRole = 5,
+        ToggleBinding = 6,
+        UnbindAllForChest = 7,
     }
 
     internal sealed class AutomationSyncMessage : Message
@@ -25,10 +28,14 @@ namespace RaftAutomation.Net
 
         internal SyncKind Kind;
         internal uint TargetObjectIndex;
+        internal uint SecondaryObjectIndex;
         internal bool Enabled;
         internal int RecipeIndex = -1;
+        internal byte ChestRoleByte;
         internal readonly List<MachineOverrideEntry> Overrides = new List<MachineOverrideEntry>();
         internal readonly List<RecipeBindingEntry> Bindings = new List<RecipeBindingEntry>();
+        internal readonly List<ChestRoleEntry> ChestRoles = new List<ChestRoleEntry>();
+        internal readonly List<MachineBindingEntry> MachineBindings = new List<MachineBindingEntry>();
 
         public AutomationSyncMessage() : base(MsgType) { }
 
@@ -49,6 +56,20 @@ namespace RaftAutomation.Net
                     bw.Write(TargetObjectIndex);
                     bw.Write(RecipeIndex);
                 }
+                else if (Kind == SyncKind.SetChestRole)
+                {
+                    bw.Write(TargetObjectIndex);
+                    bw.Write(ChestRoleByte);
+                }
+                else if (Kind == SyncKind.ToggleBinding)
+                {
+                    bw.Write(TargetObjectIndex);
+                    bw.Write(SecondaryObjectIndex);
+                }
+                else if (Kind == SyncKind.UnbindAllForChest)
+                {
+                    bw.Write(TargetObjectIndex);
+                }
                 else if (Kind == SyncKind.FullState)
                 {
                     bw.Write(Overrides.Count);
@@ -62,6 +83,22 @@ namespace RaftAutomation.Net
                     {
                         bw.Write(Bindings[i].TableObjectIndex);
                         bw.Write(Bindings[i].RecipeIndex);
+                    }
+                    bw.Write(ChestRoles.Count);
+                    for (int i = 0; i < ChestRoles.Count; i++)
+                    {
+                        bw.Write(ChestRoles[i].ChestObjectIndex);
+                        bw.Write(ChestRoles[i].Role);
+                    }
+                    bw.Write(MachineBindings.Count);
+                    for (int i = 0; i < MachineBindings.Count; i++)
+                    {
+                        MachineBindingEntry mb = MachineBindings[i];
+                        bw.Write(mb.MachineObjectIndex);
+                        int cc = mb.ChestObjectIndices != null ? mb.ChestObjectIndices.Count : 0;
+                        bw.Write(cc);
+                        for (int j = 0; j < cc; j++)
+                            bw.Write(mb.ChestObjectIndices[j]);
                     }
                 }
                 bw.Flush();
@@ -93,6 +130,20 @@ namespace RaftAutomation.Net
                     msg.TargetObjectIndex = br.ReadUInt32();
                     msg.RecipeIndex = br.ReadInt32();
                 }
+                else if (msg.Kind == SyncKind.SetChestRole)
+                {
+                    msg.TargetObjectIndex = br.ReadUInt32();
+                    msg.ChestRoleByte = br.ReadByte();
+                }
+                else if (msg.Kind == SyncKind.ToggleBinding)
+                {
+                    msg.TargetObjectIndex = br.ReadUInt32();
+                    msg.SecondaryObjectIndex = br.ReadUInt32();
+                }
+                else if (msg.Kind == SyncKind.UnbindAllForChest)
+                {
+                    msg.TargetObjectIndex = br.ReadUInt32();
+                }
                 else if (msg.Kind == SyncKind.FullState)
                 {
                     int oc = br.ReadInt32();
@@ -120,6 +171,36 @@ namespace RaftAutomation.Net
                             });
                         }
                     }
+
+                    int rc = br.ReadInt32();
+                    if (rc >= 0 && rc <= 4096)
+                    {
+                        for (int i = 0; i < rc; i++)
+                        {
+                            msg.ChestRoles.Add(new ChestRoleEntry
+                            {
+                                ChestObjectIndex = br.ReadUInt32(),
+                                Role = br.ReadInt32(),
+                            });
+                        }
+                    }
+
+                    int mbc = br.ReadInt32();
+                    if (mbc >= 0 && mbc <= 4096)
+                    {
+                        for (int i = 0; i < mbc; i++)
+                        {
+                            uint machineIdx = br.ReadUInt32();
+                            int cc = br.ReadInt32();
+                            MachineBindingEntry entry = new MachineBindingEntry { MachineObjectIndex = machineIdx };
+                            if (cc >= 0 && cc <= 16)
+                            {
+                                for (int j = 0; j < cc; j++)
+                                    entry.ChestObjectIndices.Add(br.ReadUInt32());
+                            }
+                            msg.MachineBindings.Add(entry);
+                        }
+                    }
                 }
             }
             return msg;
@@ -128,6 +209,7 @@ namespace RaftAutomation.Net
 
     internal sealed class AutomationSync
     {
+        private const int MaxHelloAttempts = 5;
         private static AutomationSync instance;
 
         private readonly WorldStateStore store;
@@ -135,6 +217,7 @@ namespace RaftAutomation.Net
         private readonly HashSet<ulong> knownPeers = new HashSet<ulong>();
 
         private bool helloSent;
+        private int helloAttempts;
         private float nextHelloTime;
 
         public event Action OnStateSynced;
@@ -149,20 +232,30 @@ namespace RaftAutomation.Net
         internal static void Patch(Harmony harmony)
         {
             if (harmony == null) return;
-            MethodInfo deserialize = AccessTools.Method(typeof(Raft_Network), "Deserialize", new Type[] { typeof(FastBufferReader) });
+
+            MethodInfo deserialize = typeof(FastMessageDeserializer).GetMethod("DeserializeMessage", BindingFlags.Public | BindingFlags.Static);
             if (deserialize != null)
             {
+                MethodInfo closed = deserialize.MakeGenericMethod(typeof(Message));
                 harmony.Patch(
-                    deserialize,
+                    closed,
                     prefix: new HarmonyMethod(typeof(AutomationSync), "DeserializePrefix"));
             }
+            else
+            {
+                Debug.LogWarning("[" + ModMeta.Name + "] 未找到 FastMessageDeserializer.DeserializeMessage，联机同步可能无法生效。");
+            }
 
-            MethodInfo handleMsg = AccessTools.Method(typeof(Raft_Network), "HandleMessage", new Type[] { typeof(Message), typeof(Network_UserId) });
+            MethodInfo handleMsg = typeof(Raft_Network).GetMethod("HandleMessage", BindingFlags.NonPublic | BindingFlags.Instance);
             if (handleMsg != null)
             {
                 harmony.Patch(
                     handleMsg,
                     prefix: new HarmonyMethod(typeof(AutomationSync), "HandleMessagePrefix"));
+            }
+            else
+            {
+                Debug.LogWarning("[" + ModMeta.Name + "] 未找到 Raft_Network.HandleMessage，联机同步可能无法生效。");
             }
         }
 
@@ -170,6 +263,7 @@ namespace RaftAutomation.Net
         {
             knownPeers.Clear();
             helloSent = false;
+            helloAttempts = 0;
             nextHelloTime = 0f;
         }
 
@@ -190,8 +284,9 @@ namespace RaftAutomation.Net
 
             if (!Raft_Network.IsHost)
             {
-                if (!helloSent && Time.unscaledTime >= nextHelloTime)
+                if (!helloSent && helloAttempts < MaxHelloAttempts && Time.unscaledTime >= nextHelloTime)
                 {
+                    helloAttempts++;
                     nextHelloTime = Time.unscaledTime + 2.0f;
                     SendToHost(network, new AutomationSyncMessage { Kind = SyncKind.Hello });
                 }
@@ -249,6 +344,96 @@ namespace RaftAutomation.Net
             }
         }
 
+        internal void SetChestRole(uint chestObjectIndex, ChestRole role)
+        {
+            if (chestObjectIndex == 0) return;
+
+            if (Raft_Network.IsHost || Raft_Network.InSinglePlayerMode)
+            {
+                store.SetChestRole(chestObjectIndex, role);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else
+            {
+                store.SetChestRole(chestObjectIndex, role);
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+                Raft_Network network = ComponentManager<Raft_Network>.Value;
+                if (network != null)
+                {
+                    SendToHost(network, new AutomationSyncMessage
+                    {
+                        Kind = SyncKind.SetChestRole,
+                        TargetObjectIndex = chestObjectIndex,
+                        ChestRoleByte = (byte)role,
+                    });
+                }
+            }
+        }
+
+        internal BindingOpResult ToggleMachineChestBinding(uint machineObjectIndex, uint chestObjectIndex, out bool autoActivated)
+        {
+            autoActivated = false;
+            if (machineObjectIndex == 0 || chestObjectIndex == 0)
+                return BindingOpResult.MachineFull;
+
+            if (Raft_Network.IsHost || Raft_Network.InSinglePlayerMode)
+            {
+                BindingOpResult res = store.ToggleBinding(machineObjectIndex, chestObjectIndex, out autoActivated);
+                if (res != BindingOpResult.MachineFull)
+                {
+                    BroadcastFullState();
+                    if (OnStateSynced != null) OnStateSynced.Invoke();
+                }
+                return res;
+            }
+            else
+            {
+                BindingOpResult res = store.ToggleBinding(machineObjectIndex, chestObjectIndex, out autoActivated);
+                if (res != BindingOpResult.MachineFull)
+                {
+                    if (OnStateSynced != null) OnStateSynced.Invoke();
+                    Raft_Network network = ComponentManager<Raft_Network>.Value;
+                    if (network != null)
+                    {
+                        SendToHost(network, new AutomationSyncMessage
+                        {
+                            Kind = SyncKind.ToggleBinding,
+                            TargetObjectIndex = machineObjectIndex,
+                            SecondaryObjectIndex = chestObjectIndex,
+                        });
+                    }
+                }
+                return res;
+            }
+        }
+
+        internal void UnbindAllForChest(uint chestObjectIndex)
+        {
+            if (chestObjectIndex == 0) return;
+
+            if (Raft_Network.IsHost || Raft_Network.InSinglePlayerMode)
+            {
+                store.UnbindAllForChest(chestObjectIndex);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else
+            {
+                store.UnbindAllForChest(chestObjectIndex);
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+                Raft_Network network = ComponentManager<Raft_Network>.Value;
+                if (network != null)
+                {
+                    SendToHost(network, new AutomationSyncMessage
+                    {
+                        Kind = SyncKind.UnbindAllForChest,
+                        TargetObjectIndex = chestObjectIndex,
+                    });
+                }
+            }
+        }
+
         internal void BroadcastFullState()
         {
             if (Raft_Network.InSinglePlayerMode || !Raft_Network.IsHost)
@@ -268,7 +453,7 @@ namespace RaftAutomation.Net
         private AutomationSyncMessage BuildFullStateMessage()
         {
             AutomationSyncMessage msg = new AutomationSyncMessage { Kind = SyncKind.FullState };
-            store.ExportSnapshot(msg.Overrides, msg.Bindings);
+            store.ExportSnapshot(msg.Overrides, msg.Bindings, msg.ChestRoles, msg.MachineBindings);
             return msg;
         }
 
@@ -346,7 +531,7 @@ namespace RaftAutomation.Net
             {
                 if (Raft_Network.IsHost) return;
                 helloSent = true;
-                store.ApplySnapshot(msg.Overrides, msg.Bindings, false);
+                store.ApplySnapshot(msg.Overrides, msg.Bindings, msg.ChestRoles, msg.MachineBindings, false);
                 if (OnStateSynced != null) OnStateSynced.Invoke();
             }
             else if (msg.Kind == SyncKind.ToggleMachine)
@@ -366,6 +551,31 @@ namespace RaftAutomation.Net
             {
                 if (!Raft_Network.IsHost) return;
                 store.SetRecipeBinding(msg.TargetObjectIndex, msg.RecipeIndex);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else if (msg.Kind == SyncKind.SetChestRole)
+            {
+                if (!Raft_Network.IsHost) return;
+                ChestRole role = msg.ChestRoleByte <= (byte)ChestRole.InputOutput
+                    ? (ChestRole)msg.ChestRoleByte
+                    : ChestRole.None;
+                store.SetChestRole(msg.TargetObjectIndex, role);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else if (msg.Kind == SyncKind.ToggleBinding)
+            {
+                if (!Raft_Network.IsHost) return;
+                bool dummy;
+                store.ToggleBinding(msg.TargetObjectIndex, msg.SecondaryObjectIndex, out dummy);
+                BroadcastFullState();
+                if (OnStateSynced != null) OnStateSynced.Invoke();
+            }
+            else if (msg.Kind == SyncKind.UnbindAllForChest)
+            {
+                if (!Raft_Network.IsHost) return;
+                store.UnbindAllForChest(msg.TargetObjectIndex);
                 BroadcastFullState();
                 if (OnStateSynced != null) OnStateSynced.Invoke();
             }

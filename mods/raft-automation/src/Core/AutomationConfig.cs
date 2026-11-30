@@ -16,6 +16,7 @@ namespace RaftAutomation.Core
     {
         public bool Enabled = true;
         public float SearchRadius = 4.0f;
+        public float MaxBindDistance = 12.0f;
         public int ReserveCount = 1;
         public float PollInterval = 1.5f;
         public int FuelMode = (int)FuelRefillMode.RefillFullWhenLow;
@@ -52,6 +53,8 @@ namespace RaftAutomation.Core
         {
             if (SearchRadius < 1.5f) SearchRadius = 1.5f;
             if (SearchRadius > 12.0f) SearchRadius = 12.0f;
+            if (MaxBindDistance < 4.0f) MaxBindDistance = 4.0f;
+            if (MaxBindDistance > 30.0f) MaxBindDistance = 30.0f;
             if (ReserveCount < 0) ReserveCount = 0;
             if (ReserveCount > 10) ReserveCount = 10;
             if (PollInterval < 0.5f) PollInterval = 0.5f;

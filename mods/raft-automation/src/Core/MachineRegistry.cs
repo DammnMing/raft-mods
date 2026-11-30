@@ -413,63 +413,22 @@ namespace RaftAutomation.Core
         public void CollectChestAssociations(Storage_Small chest, AutomationConfig config, WorldStateStore store, ChestAssociationSummary summary)
         {
             summary.Clear();
-            if (chest == null || !config.Enabled) return;
+            if (chest == null || chest.ObjectIndex == 0 || !config.Enabled) return;
             RefreshIfDue(false);
 
-            List<Storage_Small> candidates = new List<Storage_Small>();
-            float radius = config.SearchRadius;
-
-            foreach (KeyValuePair<uint, MachineEntry> kv in byIndex)
+            List<uint> boundIds = new List<uint>();
+            store.CollectMachinesBoundToChest(chest.ObjectIndex, boundIds);
+            for (int i = 0; i < boundIds.Count; i++)
             {
-                MachineEntry m = kv.Value;
-                if (m.Transform == null) continue;
-                if (!IsMachineEnabled(m.Kind, m.ObjectIndex, store)) continue;
-
-                ChestHelper.GetCandidateChests(m.Transform.position, radius, candidates);
-                if (candidates.Count == 0) continue;
-
-                bool isPrimary = false;
-                if (candidates[0] == chest)
-                {
-                    isPrimary = true;
-                }
-                else if (config.AllowPrimaryChestFallback)
-                {
-                    for (int i = 1; i < candidates.Count; i++)
-                    {
-                        if (candidates[i] == chest) { isPrimary = true; break; }
-                    }
-                }
+                MachineEntry m;
+                if (!byIndex.TryGetValue(boundIds[i], out m) || m.Transform == null)
+                    continue;
 
                 string label = GetDisplayName(m.Kind);
-                if (isPrimary)
-                {
-                    int c;
-                    summary.PrimaryCounts.TryGetValue(label, out c);
-                    summary.PrimaryCounts[label] = c + 1;
-                }
-                else if (HasSecondarySupply(m.Kind))
-                {
-                    for (int i = 1; i < candidates.Count; i++)
-                    {
-                        if (candidates[i] == chest)
-                        {
-                            int c;
-                            summary.SupplyCounts.TryGetValue(label, out c);
-                            summary.SupplyCounts[label] = c + 1;
-                            break;
-                        }
-                    }
-                }
+                int c;
+                summary.PrimaryCounts.TryGetValue(label, out c);
+                summary.PrimaryCounts[label] = c + 1;
             }
-        }
-
-        private static bool HasSecondarySupply(MachineKind kind)
-        {
-            return kind == MachineKind.Smelter
-                || kind == MachineKind.Grill
-                || kind == MachineKind.CookingPot
-                || kind == MachineKind.Juicer;
         }
     }
 }

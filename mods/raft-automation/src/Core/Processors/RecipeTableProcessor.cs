@@ -15,9 +15,15 @@ namespace RaftAutomation.Core.Processors
             CookingTable table,
             SO_CookingTable_Recipe boundRecipe,
             AutomationConfig config,
-            List<Storage_Small> chests)
+            List<Storage_Small> inputChests,
+            List<Storage_Small> outputChests)
         {
-            if (table == null || boundRecipe == null || chests == null || chests.Count == 0)
+            if (table == null || boundRecipe == null)
+                return;
+
+            bool hasInput = inputChests != null && inputChests.Count > 0;
+            bool hasOutput = outputChests != null && outputChests.Count > 0;
+            if (!hasInput && !hasOutput)
                 return;
 
             Raft_Network network = table.network;
@@ -25,28 +31,27 @@ namespace RaftAutomation.Core.Processors
             Network_Player hostPlayer = network != null ? network.GetLocalPlayer() : null;
             Network_UserId hostId = hostPlayer != null ? hostPlayer.steamID : default(Network_UserId);
 
-            // 1. 若有做好的成品，从半径内箱子拿空碗/空杯盛出并放回最近箱子
+            // 1. 若有做好的成品，从绑定输入箱拿空碗/空杯盛出并放回绑定输出箱
             int collectGuard = 0;
-            while (table.Portions > 0 && table.CurrentRecipe != null && table.CurrentRecipe.Result != null && collectGuard < 16)
+            while (hasOutput && table.Portions > 0 && table.CurrentRecipe != null && table.CurrentRecipe.Result != null && collectGuard < 16)
             {
                 collectGuard++;
                 Item_Base resultItem = table.CurrentRecipe.Result;
                 Item_Base vessel = table.pickupFoodItem;
 
-                // 先确认最近箱子（或启用顺延时候选箱子）放得下 1 份成品
-                Storage_Small destChest = FindChestThatFits(chests, config.AllowPrimaryChestFallback, resultItem, 1);
+                Storage_Small destChest = FindChestThatFits(outputChests, resultItem, 1);
                 if (destChest == null)
                     break;
 
-                // 需要空碗/空杯时先检查半径内是否有足够（含保留 1 个）
                 if (vessel != null)
                 {
-                    int takenVessel = ChestHelper.TryTakeFromChests(chests, vessel, 1, config.ReserveCount);
+                    if (!hasInput)
+                        break;
+                    int takenVessel = ChestHelper.TryTakeFromChests(inputChests, vessel, 1, config.ReserveCount);
                     if (takenVessel <= 0)
                         break;
                 }
 
-                // 此时必定能放入成品
                 ChestHelper.TryAddItem(destChest, resultItem, 1);
                 if (table.finishedPortions > 0)
                     table.finishedPortions--;
@@ -68,12 +73,15 @@ namespace RaftAutomation.Core.Processors
                 }
             }
 
+            if (!hasInput)
+                return;
+
             // 2. 烹饪锅若正在烹饪，按需补木板（榨汁机电池忽略）
             CookingTable_Pot pot = table as CookingTable_Pot;
             if (table.IsCooking())
             {
                 if (pot != null && pot.Fuel != null)
-                    TryRefillPotFuel(pot, config, chests);
+                    TryRefillPotFuel(pot, config, inputChests);
                 return;
             }
 
@@ -82,7 +90,7 @@ namespace RaftAutomation.Core.Processors
                 return;
 
             // 3. 若空锅/未满锅，先校验是否能一次性凑齐绑定配方所需全部剩余材料
-            if (!TryPlanRemainingIngredients(table, boundRecipe, config, chests))
+            if (!TryPlanRemainingIngredients(table, boundRecipe, config, inputChests))
                 return;
 
             // 4. 全部凑齐后依次扣除并投入槽位
@@ -120,7 +128,7 @@ namespace RaftAutomation.Core.Processors
 
             // 5. 若为烹饪锅，开火前先按需添木板燃料
             if (pot != null && pot.Fuel != null)
-                TryRefillPotFuel(pot, config, chests);
+                TryRefillPotFuel(pot, config, inputChests);
 
             // 6. 自动点火启动烹饪
             if (table.CanStartCooking())
@@ -163,8 +171,6 @@ namespace RaftAutomation.Core.Processors
                     emptySlotCount++;
             }
 
-            int searchLimit = config.AllowPrimaryChestFallback ? chests.Count : 1;
-
             for (int c = 0; c < recipe.recipeCost.Length; c++)
             {
                 CostMultiple cost = recipe.recipeCost[c];
@@ -189,7 +195,7 @@ namespace RaftAutomation.Core.Processors
                     Storage_Small chosenChest = null;
                     Item_Base chosenItem = null;
 
-                    for (int ci = 0; ci < searchLimit; ci++)
+                    for (int ci = 0; ci < chests.Count; ci++)
                     {
                         Storage_Small cand = chests[ci];
                         Item_Base found = ChestHelper.FindFirstMatchingItemInSlotOrder(
@@ -249,12 +255,10 @@ namespace RaftAutomation.Core.Processors
 
         private static Storage_Small FindChestThatFits(
             List<Storage_Small> chests,
-            bool allowFallback,
             Item_Base item,
             int amount)
         {
-            int limit = allowFallback ? chests.Count : 1;
-            for (int i = 0; i < limit; i++)
+            for (int i = 0; i < chests.Count; i++)
             {
                 Storage_Small c = chests[i];
                 if (c != null && ChestHelper.CanFit(c.GetInventoryReference(), item, amount))

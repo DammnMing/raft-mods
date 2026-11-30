@@ -40,6 +40,62 @@ namespace RaftAutomation.Core
             return closedAt.TryGetValue(chest, out t) && (Time.unscaledTime - t) < SettleSeconds;
         }
 
+        private static readonly List<uint> boundChestIdBuffer = new List<uint>(4);
+
+        public static void GetBoundChestsForMachine(
+            uint machineObjectIndex,
+            WorldStateStore store,
+            List<Storage_Small> inputChests,
+            List<Storage_Small> outputChests)
+        {
+            inputChests.Clear();
+            outputChests.Clear();
+            if (machineObjectIndex == 0 || store == null) return;
+
+            store.GetBoundChests(machineObjectIndex, boundChestIdBuffer);
+            if (boundChestIdBuffer.Count == 0) return;
+
+            List<Storage_Small> all = StorageManager.allStorages;
+            if (all == null) return;
+
+            for (int b = 0; b < boundChestIdBuffer.Count; b++)
+            {
+                uint cid = boundChestIdBuffer[b];
+                ChestRole role = store.GetChestRole(cid);
+                if (role == ChestRole.None) continue;
+
+                Storage_Small found = null;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    Storage_Small chest = all[i];
+                    if (chest == null || chest.ObjectIndex != cid) continue;
+                    if (chest.IsOpen || IsSettling(chest)) break;
+                    Inventory inv = chest.GetInventoryReference();
+                    if (inv == null || inv is Inventory_Trashcan) break;
+                    found = chest;
+                    break;
+                }
+
+                if (found == null) continue;
+
+                if (role == ChestRole.Input || role == ChestRole.InputOutput)
+                    inputChests.Add(found);
+                if (role == ChestRole.Output || role == ChestRole.InputOutput)
+                    outputChests.Add(found);
+            }
+        }
+
+        public static bool TryAddToOutputChests(List<Storage_Small> outputChests, Item_Base item, int amount)
+        {
+            if (outputChests == null || outputChests.Count == 0) return false;
+            for (int i = 0; i < outputChests.Count; i++)
+            {
+                if (TryAddItem(outputChests[i], item, amount))
+                    return true;
+            }
+            return false;
+        }
+
         public static void GetCandidateChests(Vector3 origin, float radius, List<Storage_Small> results)
         {
             results.Clear();

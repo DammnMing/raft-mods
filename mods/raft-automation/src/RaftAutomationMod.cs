@@ -33,7 +33,7 @@ namespace RaftAutomation
             audio = new AudioFeedback();
             audio.Initialize();
             interaction = new InteractionController(config, store, registry, sync, audio);
-            chestBadge = new ChestBadgeUi(config, store, registry);
+            chestBadge = new ChestBadgeUi(config, store, registry, sync, audio, interaction);
             settingsPanel = new SettingsPanelUi(config);
 
             sync.OnStateSynced += OnSyncUpdated;
@@ -65,6 +65,7 @@ namespace RaftAutomation
             }
 
             settingsPanel.Tick();
+            chestBadge.Tick();
             interaction.Tick(settingsPanel.IsOpen);
             sync.Tick();
             runner.Tick();

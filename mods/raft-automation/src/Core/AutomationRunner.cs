@@ -10,7 +10,8 @@ namespace RaftAutomation.Core
         private readonly AutomationConfig config;
         private readonly WorldStateStore store;
         private readonly MachineRegistry registry;
-        private readonly List<Storage_Small> chestBuffer = new List<Storage_Small>();
+        private readonly List<Storage_Small> inputChestBuffer = new List<Storage_Small>(2);
+        private readonly List<Storage_Small> outputChestBuffer = new List<Storage_Small>(2);
 
         private float nextRunTime;
         private float nextErrorLogTime;
@@ -40,8 +41,6 @@ namespace RaftAutomation.Core
             nextRunTime = Time.unscaledTime + config.PollInterval;
             registry.RefreshIfDue(false);
 
-            float radius = config.SearchRadius;
-
             foreach (KeyValuePair<uint, MachineEntry> kv in registry.AllMachines)
             {
                 MachineEntry entry = kv.Value;
@@ -49,6 +48,10 @@ namespace RaftAutomation.Core
                     continue;
 
                 if (!MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store))
+                    continue;
+
+                ChestHelper.GetBoundChestsForMachine(entry.ObjectIndex, store, inputChestBuffer, outputChestBuffer);
+                if (inputChestBuffer.Count == 0 && outputChestBuffer.Count == 0)
                     continue;
 
                 if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer)
@@ -61,45 +64,29 @@ namespace RaftAutomation.Core
                     SO_CookingTable_Recipe recipe = table.GetRecipeFromIndex(recipeIdx);
                     if (recipe == null) continue;
 
-                    ChestHelper.GetCandidateChests(entry.Transform.position, radius, chestBuffer);
-                    if (chestBuffer.Count > 0)
-                    {
-                        try { RecipeTableProcessor.Process(table, recipe, config, chestBuffer); }
-                        catch (Exception ex) { LogThrottled("RecipeTable", ex); }
-                    }
+                    try { RecipeTableProcessor.Process(table, recipe, config, inputChestBuffer, outputChestBuffer); }
+                    catch (Exception ex) { LogThrottled("RecipeTable", ex); }
                 }
                 else if (entry.Kind == MachineKind.BiofuelExtractor)
                 {
                     Placeable_BiofuelExtractor bio = entry.Component as Placeable_BiofuelExtractor;
                     if (bio == null) continue;
-                    ChestHelper.GetCandidateChests(entry.Transform.position, radius, chestBuffer);
-                    if (chestBuffer.Count > 0)
-                    {
-                        try { ExtractorProcessor.ProcessBiofuel(bio, config, chestBuffer); }
-                        catch (Exception ex) { LogThrottled("Biofuel", ex); }
-                    }
+                    try { ExtractorProcessor.ProcessBiofuel(bio, config, inputChestBuffer, outputChestBuffer); }
+                    catch (Exception ex) { LogThrottled("Biofuel", ex); }
                 }
                 else if (entry.Kind == MachineKind.Recycler)
                 {
                     Placeable_RecyclerExtractor rec = entry.Component as Placeable_RecyclerExtractor;
                     if (rec == null) continue;
-                    ChestHelper.GetCandidateChests(entry.Transform.position, radius, chestBuffer);
-                    if (chestBuffer.Count > 0)
-                    {
-                        try { ExtractorProcessor.ProcessRecycler(rec, config, chestBuffer); }
-                        catch (Exception ex) { LogThrottled("Recycler", ex); }
-                    }
+                    try { ExtractorProcessor.ProcessRecycler(rec, config, inputChestBuffer, outputChestBuffer); }
+                    catch (Exception ex) { LogThrottled("Recycler", ex); }
                 }
                 else
                 {
                     Block_CookingStand stand = entry.Component as Block_CookingStand;
                     if (stand == null || entry.StandNetwork == null) continue;
-                    ChestHelper.GetCandidateChests(entry.Transform.position, radius, chestBuffer);
-                    if (chestBuffer.Count > 0)
-                    {
-                        try { SingleInputProcessor.Process(stand, entry.StandNetwork, config, chestBuffer); }
-                        catch (Exception ex) { LogThrottled("SingleInput", ex); }
-                    }
+                    try { SingleInputProcessor.Process(stand, entry.StandNetwork, config, inputChestBuffer, outputChestBuffer); }
+                    catch (Exception ex) { LogThrottled("SingleInput", ex); }
                 }
             }
         }

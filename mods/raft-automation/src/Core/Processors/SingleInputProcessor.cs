@@ -10,19 +10,24 @@ namespace RaftAutomation.Core.Processors
             Block_CookingStand stand,
             CookingStand standNet,
             AutomationConfig config,
-            List<Storage_Small> chests)
+            List<Storage_Small> inputChests,
+            List<Storage_Small> outputChests)
         {
-            if (stand == null || standNet == null || chests == null || chests.Count == 0)
+            if (stand == null || standNet == null)
                 return;
 
-            Storage_Small primaryChest = chests[0];
+            bool hasInput = inputChests != null && inputChests.Count > 0;
+            bool hasOutput = outputChests != null && outputChests.Count > 0;
+            if (!hasInput && !hasOutput)
+                return;
+
             Raft_Network network = standNet.network;
             Network_Player hostPlayer = network != null ? network.GetLocalPlayer() : null;
             Network_UserId hostId = hostPlayer != null ? hostPlayer.steamID : default(Network_UserId);
 
-            // 1. 优先回收已完成的成品
+            // 1. 优先回收已完成的成品到绑定输出箱
             CookingSlot[] slots = stand.cookingSlots;
-            if (slots != null)
+            if (hasOutput && slots != null)
             {
                 for (int i = 0; i < slots.Length; i++)
                 {
@@ -37,7 +42,7 @@ namespace RaftAutomation.Core.Processors
                     Item_Base resultItem = cookable.CookingResult.item;
                     int resultAmount = cookable.CookingResult.amount > 0 ? cookable.CookingResult.amount : 1;
 
-                    if (!ChestHelper.TryAddToTargets(chests, config.AllowPrimaryChestFallback, resultItem, resultAmount))
+                    if (!ChestHelper.TryAddToOutputChests(outputChests, resultItem, resultAmount))
                         continue;
 
                     slot.ResetSlot();
@@ -54,7 +59,10 @@ namespace RaftAutomation.Core.Processors
                 }
             }
 
-            // 2. 按箱子格子顺序自动放入原料（默认仅看最近 1 个箱子）
+            if (!hasInput)
+                return;
+
+            // 2. 按绑定输入箱格子顺序自动放入原料
             int insertGuard = 0;
             while (stand.GetEmptyCookingSlot() != null && insertGuard < 16)
             {
@@ -62,10 +70,9 @@ namespace RaftAutomation.Core.Processors
                 Storage_Small sourceChest = null;
                 Item_Base rawItem = null;
 
-                int searchLimit = config.AllowPrimaryChestFallback ? chests.Count : 1;
-                for (int c = 0; c < searchLimit; c++)
+                for (int c = 0; c < inputChests.Count; c++)
                 {
-                    Storage_Small cand = chests[c];
+                    Storage_Small cand = inputChests[c];
                     Item_Base found = ChestHelper.FindFirstMatchingItemInSlotOrder(
                         cand,
                         config.ReserveCount,
@@ -108,13 +115,13 @@ namespace RaftAutomation.Core.Processors
                 }
             }
 
-            // 3. 按需补充木板燃料（仅非电动设备，电池忽略）
+            // 3. 按需从绑定输入箱补充木板燃料（仅非电动设备，电池忽略）
             if (stand.fuel != null && stand.fuel.fuelItem != null && stand.RawItemIsOnSlot())
             {
                 int needed = ComputeFuelToAdd(stand.fuel, config.GetFuelMode());
                 if (needed > 0)
                 {
-                    int taken = ChestHelper.TryTakeFromChests(chests, stand.fuel.fuelItem, needed, config.ReserveCount);
+                    int taken = ChestHelper.TryTakeFromChests(inputChests, stand.fuel.fuelItem, needed, config.ReserveCount);
                     if (taken > 0)
                     {
                         stand.fuel.AddFuel(taken);

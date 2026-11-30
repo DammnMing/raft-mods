@@ -28,11 +28,10 @@ namespace RaftAutomation.Ui
 
         // 控件文本引用
         private Text enabledVal;
-        private Text radiusVal;
+        private Text bindDistVal;
         private Text reserveVal;
         private Text pollVal;
         private Text fuelVal;
-        private Text fallbackVal;
         private Text soundVal;
         private Text badgeVal;
         private Text machineBadgeVal;
@@ -196,12 +195,12 @@ namespace RaftAutomation.Ui
                 new Color(0.55f, 0.20f, 0.20f, 1f), () => SetOpen(false));
 
             float y = 195f;
-            float step = 46f;
+            float step = 48f;
 
             enabledVal = CreateToggleRow(panel.transform, font, "自动化总开关", y, () => { config.Enabled = !config.Enabled; SaveAndRefresh(); }); y -= step;
-            radiusVal = CreateStepperRow(panel.transform, font, "箱子搜索半径 (米)", y,
-                () => { config.SearchRadius -= 0.5f; SaveAndRefresh(); },
-                () => { config.SearchRadius += 0.5f; SaveAndRefresh(); }); y -= step;
+            bindDistVal = CreateStepperRow(panel.transform, font, "最大绑定距离 (米)", y,
+                () => { config.MaxBindDistance -= 2.0f; SaveAndRefresh(); },
+                () => { config.MaxBindDistance += 2.0f; SaveAndRefresh(); }); y -= step;
             reserveVal = CreateStepperRow(panel.transform, font, "默认保留原料数量", y,
                 () => { config.ReserveCount -= 1; SaveAndRefresh(); },
                 () => { config.ReserveCount += 1; SaveAndRefresh(); }); y -= step;
@@ -210,21 +209,19 @@ namespace RaftAutomation.Ui
                 () => { config.PollInterval += 0.5f; SaveAndRefresh(); }); y -= step;
             fuelVal = CreateToggleRow(panel.transform, font, "木板燃料补充策略", y,
                 () => { config.FuelMode = (config.FuelMode == 0) ? 1 : 0; SaveAndRefresh(); }); y -= step;
-            fallbackVal = CreateToggleRow(panel.transform, font, "允许原料/成品顺延箱子", y,
-                () => { config.AllowPrimaryChestFallback = !config.AllowPrimaryChestFallback; SaveAndRefresh(); }); y -= step;
             soundVal = CreateToggleRow(panel.transform, font, "开关提示音效", y,
                 () => { config.PlaySound = !config.PlaySound; SaveAndRefresh(); }); y -= step;
-            badgeVal = CreateToggleRow(panel.transform, font, "打开箱子时显示关联提示", y,
+            badgeVal = CreateToggleRow(panel.transform, font, "打开箱子时显示控制条", y,
                 () => { config.ShowChestBadge = !config.ShowChestBadge; SaveAndRefresh(); }); y -= step;
-            machineBadgeVal = CreateToggleRow(panel.transform, font, "机器顶部显示自动化标", y,
+            machineBadgeVal = CreateToggleRow(panel.transform, font, "顶部显示自动化/箱子标", y,
                 () => { config.ShowMachineBadges = !config.ShowMachineBadges; SaveAndRefresh(); }); y -= step;
-            keyVal = CreateToggleRow(panel.transform, font, "快捷开关方式", y,
+            keyVal = CreateToggleRow(panel.transform, font, "快捷操作方式", y,
                 () => { config.ToggleWithShiftRightClick = !config.ToggleWithShiftRightClick; SaveAndRefresh(); });
 
             CreateText(panel.transform, font,
-                "操作说明：对着机器或配方纸按住 Shift+右键 开关/绑定；按 F7 或 Esc 关闭面板",
+                "操作：Shift+右键点箱子后点机器绑定(限2个)；开箱顶部按钮切输入/输出；F7 关闭",
                 14, FontStyle.Normal, new Color(0.75f, 0.80f, 0.85f, 1f),
-                new Vector2(0f, -264f), new Vector2(580f, 32f));
+                new Vector2(0f, -264f), new Vector2(590f, 32f));
 
             rootObj.SetActive(false);
         }
@@ -239,11 +236,10 @@ namespace RaftAutomation.Ui
         {
             if (enabledVal == null) return;
             enabledVal.text = config.Enabled ? "已开启" : "已关闭";
-            radiusVal.text = config.SearchRadius.ToString("0.0") + " m";
+            bindDistVal.text = config.MaxBindDistance.ToString("0.0") + " m";
             reserveVal.text = config.ReserveCount + " 个";
             pollVal.text = config.PollInterval.ToString("0.0") + " s";
             fuelVal.text = config.GetFuelMode() == FuelRefillMode.RefillFullWhenLow ? "剩≤1补满" : "低于3补1";
-            fallbackVal.text = config.AllowPrimaryChestFallback ? "允许顺延" : "仅最近1个";
             soundVal.text = config.PlaySound ? "开启" : "静音";
             badgeVal.text = config.ShowChestBadge ? "显示" : "隐藏";
             machineBadgeVal.text = config.ShowMachineBadges ? "显示" : "隐藏";
