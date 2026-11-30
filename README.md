@@ -34,12 +34,14 @@
 
 ```text
 raft-mods/
+├── .agents/skills/raft-mod-art/ # 非 AI 离线绘图（2D版画/Blender三渲二）与打包技能
 ├── AGENTS.md                 # 仓库开发、编码、性能红线与发版规范
 ├── LICENSE                   # 根目录许可协议（分层许可说明）
 ├── README.md                 # 仓库总览（本文件）
 ├── docs/
 │   ├── MODS.md               # 模组工程清单与编译速查
 │   └── RAFT_OPTIMIZER_PLAN.md# 待开发模组规划文档
+├── tools/                    # 模组辅助工具脚本
 └── mods/
     ├── raft-atlas/           # Raft Atlas（航海图志）
     ├── raft-automation/      # Raft Automation（木筏自动化）

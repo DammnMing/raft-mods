@@ -9,6 +9,8 @@
 - **目录约定**：
   - `mods/<slug>/`：每个独立模组占用一个子目录（如 `mods/raft-atlas`、`mods/raft-qol`、`mods/raft-telemetry`）。
   - `docs/`：统一存放工程清单 [docs/MODS.md](docs/MODS.md) 与模组规划文档。
+  - `.agents/skills/`：工作区跨会话复用 Skill（如 `raft-mod-art` 非 AI 离线绘图与资产打包管线）。
+  - `tools/`：仓库级辅助脚本工具。
   - `releases/`、`*.rmod`、`bin/`、`obj/` 均由 `.gitignore` 忽略，**严禁将 `.rmod` 二进制包提交进 Git**。
 - **分层许可边界**：
   - 原创模组（`mods/raft-atlas`、`mods/raft-telemetry` 及后续新增原创模组）与 `docs/` 适用根目录 [LICENSE](LICENSE) 中的 **CC BY-NC-SA 4.0（禁止商用）**。
