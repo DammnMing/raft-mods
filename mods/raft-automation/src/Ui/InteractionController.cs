@@ -767,8 +767,14 @@ namespace RaftAutomation.Ui
                     {
                         desiredMachines.Add(entry.ObjectIndex);
                     }
-                    else if (entry.Kind != MachineKind.CookingPot && entry.Kind != MachineKind.Juicer
-                        && MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store))
+                    else if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer)
+                    {
+                        bool ov;
+                        bool manuallyOff = store.TryGetOverride(entry.ObjectIndex, out ov) && !ov;
+                        if (!manuallyOff && store.GetBoundChestCount(entry.ObjectIndex) > 0)
+                            desiredMachines.Add(entry.ObjectIndex);
+                    }
+                    else if (MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store))
                     {
                         desiredMachines.Add(entry.ObjectIndex);
                     }
@@ -823,6 +829,14 @@ namespace RaftAutomation.Ui
                     text = "⚙ 未绑箱";
                     bgColor = new Color(0.28f, 0.20f, 0.10f, 0.90f);
                     textColor = new Color(1.0f, 0.72f, 0.28f, 1f);
+                }
+                else if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer)
+                {
+                    int rIdx;
+                    bool hasRecipe = store.TryGetRecipeIndex(id, out rIdx) && rIdx >= 0;
+                    text = hasRecipe ? "⚙ 自动中" : "⚙ 自动盛出";
+                    bgColor = new Color(0.12f, 0.18f, 0.24f, 0.90f);
+                    textColor = hasRecipe ? new Color(0.98f, 0.85f, 0.40f, 1f) : new Color(0.65f, 0.90f, 1.0f, 1f);
                 }
                 else
                 {

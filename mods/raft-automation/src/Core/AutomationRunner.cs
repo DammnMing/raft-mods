@@ -47,6 +47,28 @@ namespace RaftAutomation.Core
                 if (entry.Component == null || entry.Transform == null)
                     continue;
 
+                if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer)
+                {
+                    bool ov;
+                    if (store.TryGetOverride(entry.ObjectIndex, out ov) && !ov)
+                        continue;
+
+                    ChestHelper.GetBoundChestsForMachine(entry.ObjectIndex, store, inputChestBuffer, outputChestBuffer);
+                    if (inputChestBuffer.Count == 0 && outputChestBuffer.Count == 0)
+                        continue;
+
+                    CookingTable table = entry.Component as CookingTable;
+                    if (table == null) continue;
+                    SO_CookingTable_Recipe recipe = null;
+                    int recipeIdx;
+                    if (store.TryGetRecipeIndex(entry.ObjectIndex, out recipeIdx) && recipeIdx >= 0)
+                        recipe = table.GetRecipeFromIndex(recipeIdx);
+
+                    try { RecipeTableProcessor.Process(table, recipe, config, inputChestBuffer, outputChestBuffer); }
+                    catch (Exception ex) { LogThrottled("RecipeTable", ex); }
+                    continue;
+                }
+
                 if (!MachineRegistry.IsMachineEnabled(entry.Kind, entry.ObjectIndex, store))
                     continue;
 
@@ -54,20 +76,7 @@ namespace RaftAutomation.Core
                 if (inputChestBuffer.Count == 0 && outputChestBuffer.Count == 0)
                     continue;
 
-                if (entry.Kind == MachineKind.CookingPot || entry.Kind == MachineKind.Juicer)
-                {
-                    CookingTable table = entry.Component as CookingTable;
-                    if (table == null) continue;
-                    int recipeIdx;
-                    if (!store.TryGetRecipeIndex(entry.ObjectIndex, out recipeIdx) || recipeIdx < 0)
-                        continue;
-                    SO_CookingTable_Recipe recipe = table.GetRecipeFromIndex(recipeIdx);
-                    if (recipe == null) continue;
-
-                    try { RecipeTableProcessor.Process(table, recipe, config, inputChestBuffer, outputChestBuffer); }
-                    catch (Exception ex) { LogThrottled("RecipeTable", ex); }
-                }
-                else if (entry.Kind == MachineKind.BiofuelExtractor)
+                if (entry.Kind == MachineKind.BiofuelExtractor)
                 {
                     Placeable_BiofuelExtractor bio = entry.Component as Placeable_BiofuelExtractor;
                     if (bio == null) continue;

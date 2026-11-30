@@ -18,7 +18,7 @@ namespace RaftAutomation.Core.Processors
             List<Storage_Small> inputChests,
             List<Storage_Small> outputChests)
         {
-            if (table == null || boundRecipe == null)
+            if (table == null)
                 return;
 
             bool hasInput = inputChests != null && inputChests.Count > 0;
@@ -31,7 +31,7 @@ namespace RaftAutomation.Core.Processors
             Network_Player hostPlayer = network != null ? network.GetLocalPlayer() : null;
             Network_UserId hostId = hostPlayer != null ? hostPlayer.steamID : default(Network_UserId);
 
-            // 1. 若有做好的成品，从绑定输入箱拿空碗/空杯盛出并放回绑定输出箱
+            // 1. 若有做好的成品，从绑定输入箱（或绑定的输出箱）拿空碗/空杯盛出并放回绑定输出箱
             int collectGuard = 0;
             while (hasOutput && table.Portions > 0 && table.CurrentRecipe != null && table.CurrentRecipe.Result != null && collectGuard < 16)
             {
@@ -45,9 +45,11 @@ namespace RaftAutomation.Core.Processors
 
                 if (vessel != null)
                 {
-                    if (!hasInput)
-                        break;
-                    int takenVessel = ChestHelper.TryTakeFromChests(inputChests, vessel, 1, config.ReserveCount);
+                    int takenVessel = hasInput
+                        ? ChestHelper.TryTakeFromChests(inputChests, vessel, 1, config.ReserveCount)
+                        : 0;
+                    if (takenVessel <= 0)
+                        takenVessel = ChestHelper.TryTakeFromChests(outputChests, vessel, 1, config.ReserveCount);
                     if (takenVessel <= 0)
                         break;
                 }
@@ -84,6 +86,10 @@ namespace RaftAutomation.Core.Processors
                     TryRefillPotFuel(pot, config, inputChests);
                 return;
             }
+
+            // 未绑定配方纸时只负责自动盛出与补柴，不自动投料
+            if (boundRecipe == null)
+                return;
 
             // 还有成品没收完时不下新料
             if (table.Portions > 0)

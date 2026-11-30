@@ -339,7 +339,7 @@ namespace RaftAutomation.Core
             {
                 if (!File.Exists(path)) return;
                 string json = File.ReadAllText(path, Encoding.UTF8);
-                WorldStateData data = JsonUtility.FromJson<WorldStateData>(json);
+                WorldStateData data = ParseWorldJson(json);
                 if (data != null)
                     ApplySnapshot(data.MachineOverrides, data.RecipeBindings, data.ChestRoles, data.MachineBindings, false);
             }
@@ -383,12 +383,174 @@ namespace RaftAutomation.Core
 
                 WorldStateData data = new WorldStateData();
                 ExportSnapshot(data.MachineOverrides, data.RecipeBindings, data.ChestRoles, data.MachineBindings);
-                string json = JsonUtility.ToJson(data, true);
+                string json = SerializeWorldJson(data);
                 File.WriteAllText(path, json, new UTF8Encoding(false));
             }
             catch (Exception ex)
             {
                 Debug.LogWarning("[" + ModMeta.Name + "] 保存世界状态失败: " + ex.Message);
+            }
+        }
+
+        private static string SerializeWorldJson(WorldStateData data)
+        {
+            StringBuilder sb = new StringBuilder(512);
+            sb.Append("{\n");
+
+            sb.Append("  \"MachineOverrides\": [");
+            for (int i = 0; i < data.MachineOverrides.Count; i++)
+            {
+                MachineOverrideEntry e = data.MachineOverrides[i];
+                if (i > 0) sb.Append(",");
+                sb.Append("\n    {\"ObjectIndex\": ").Append(e.ObjectIndex)
+                  .Append(", \"Enabled\": ").Append(e.Enabled ? "true" : "false").Append("}");
+            }
+            sb.Append(data.MachineOverrides.Count > 0 ? "\n  ],\n" : "],\n");
+
+            sb.Append("  \"RecipeBindings\": [");
+            for (int i = 0; i < data.RecipeBindings.Count; i++)
+            {
+                RecipeBindingEntry b = data.RecipeBindings[i];
+                if (i > 0) sb.Append(",");
+                sb.Append("\n    {\"TableObjectIndex\": ").Append(b.TableObjectIndex)
+                  .Append(", \"RecipeIndex\": ").Append(b.RecipeIndex).Append("}");
+            }
+            sb.Append(data.RecipeBindings.Count > 0 ? "\n  ],\n" : "],\n");
+
+            sb.Append("  \"ChestRoles\": [");
+            for (int i = 0; i < data.ChestRoles.Count; i++)
+            {
+                ChestRoleEntry r = data.ChestRoles[i];
+                if (i > 0) sb.Append(",");
+                sb.Append("\n    {\"ChestObjectIndex\": ").Append(r.ChestObjectIndex)
+                  .Append(", \"Role\": ").Append(r.Role).Append("}");
+            }
+            sb.Append(data.ChestRoles.Count > 0 ? "\n  ],\n" : "],\n");
+
+            sb.Append("  \"MachineBindings\": [");
+            for (int i = 0; i < data.MachineBindings.Count; i++)
+            {
+                MachineBindingEntry mb = data.MachineBindings[i];
+                if (i > 0) sb.Append(",");
+                sb.Append("\n    {\"MachineObjectIndex\": ").Append(mb.MachineObjectIndex)
+                  .Append(", \"ChestObjectIndices\": [");
+                if (mb.ChestObjectIndices != null)
+                {
+                    for (int j = 0; j < mb.ChestObjectIndices.Count; j++)
+                    {
+                        if (j > 0) sb.Append(", ");
+                        sb.Append(mb.ChestObjectIndices[j]);
+                    }
+                }
+                sb.Append("]}");
+            }
+            sb.Append(data.MachineBindings.Count > 0 ? "\n  ]\n" : "]\n");
+
+            sb.Append("}\n");
+            return sb.ToString();
+        }
+
+        private static WorldStateData ParseWorldJson(string json)
+        {
+            WorldStateData data = new WorldStateData();
+            if (string.IsNullOrEmpty(json)) return data;
+
+            string[] lines = json.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.IndexOf("\"ObjectIndex\"", StringComparison.Ordinal) >= 0)
+                {
+                    uint id;
+                    bool en;
+                    if (TryReadUInt(line, "ObjectIndex", out id) && TryReadBool(line, "Enabled", out en))
+                        data.MachineOverrides.Add(new MachineOverrideEntry { ObjectIndex = id, Enabled = en });
+                }
+                else if (line.IndexOf("\"TableObjectIndex\"", StringComparison.Ordinal) >= 0)
+                {
+                    uint tid;
+                    int ridx;
+                    if (TryReadUInt(line, "TableObjectIndex", out tid) && TryReadInt(line, "RecipeIndex", out ridx))
+                        data.RecipeBindings.Add(new RecipeBindingEntry { TableObjectIndex = tid, RecipeIndex = ridx });
+                }
+                else if (line.IndexOf("\"ChestObjectIndex\"", StringComparison.Ordinal) >= 0)
+                {
+                    uint cid;
+                    int role;
+                    if (TryReadUInt(line, "ChestObjectIndex", out cid) && TryReadInt(line, "Role", out role))
+                        data.ChestRoles.Add(new ChestRoleEntry { ChestObjectIndex = cid, Role = role });
+                }
+                else if (line.IndexOf("\"MachineObjectIndex\"", StringComparison.Ordinal) >= 0)
+                {
+                    uint mid;
+                    if (TryReadUInt(line, "MachineObjectIndex", out mid))
+                    {
+                        MachineBindingEntry mb = new MachineBindingEntry { MachineObjectIndex = mid };
+                        TryReadUIntArray(line, "ChestObjectIndices", mb.ChestObjectIndices);
+                        data.MachineBindings.Add(mb);
+                    }
+                }
+            }
+            return data;
+        }
+
+        private static bool TryReadUInt(string line, string key, out uint value)
+        {
+            value = 0;
+            string raw;
+            if (!TryExtractTokenAfterKey(line, key, out raw)) return false;
+            return uint.TryParse(raw, out value);
+        }
+
+        private static bool TryReadInt(string line, string key, out int value)
+        {
+            value = 0;
+            string raw;
+            if (!TryExtractTokenAfterKey(line, key, out raw)) return false;
+            return int.TryParse(raw, out value);
+        }
+
+        private static bool TryReadBool(string line, string key, out bool value)
+        {
+            value = false;
+            string raw;
+            if (!TryExtractTokenAfterKey(line, key, out raw)) return false;
+            return bool.TryParse(raw, out value);
+        }
+
+        private static bool TryExtractTokenAfterKey(string line, string key, out string token)
+        {
+            token = null;
+            string pattern = "\"" + key + "\"";
+            int idx = line.IndexOf(pattern, StringComparison.Ordinal);
+            if (idx < 0) return false;
+            int colon = line.IndexOf(':', idx + pattern.Length);
+            if (colon < 0) return false;
+            int pos = colon + 1;
+            while (pos < line.Length && (line[pos] == ' ' || line[pos] == '\t')) pos++;
+            int end = pos;
+            while (end < line.Length && line[end] != ',' && line[end] != '}' && line[end] != ']' && line[end] != ' ')
+                end++;
+            if (end <= pos) return false;
+            token = line.Substring(pos, end - pos).Trim();
+            return token.Length > 0;
+        }
+
+        private static void TryReadUIntArray(string line, string key, List<uint> target)
+        {
+            string pattern = "\"" + key + "\"";
+            int idx = line.IndexOf(pattern, StringComparison.Ordinal);
+            if (idx < 0) return;
+            int lb = line.IndexOf('[', idx + pattern.Length);
+            int rb = lb >= 0 ? line.IndexOf(']', lb + 1) : -1;
+            if (lb < 0 || rb <= lb + 1) return;
+            string inner = line.Substring(lb + 1, rb - lb - 1);
+            string[] parts = inner.Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                uint cid;
+                if (uint.TryParse(parts[i].Trim(), out cid) && cid != 0)
+                    target.Add(cid);
             }
         }
 
