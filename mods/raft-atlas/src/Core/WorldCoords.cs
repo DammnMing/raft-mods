@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace RaftAtlas.Core
@@ -9,6 +10,7 @@ namespace RaftAtlas.Core
         private Vector3 accumulatedShift;
 
         internal Vector3 ShiftOffset => accumulatedShift;
+        internal event Action<Vector3> OnShiftChanged;
 
         internal void Attach()
         {
@@ -34,9 +36,17 @@ namespace RaftAtlas.Core
             accumulatedShift = Vector3.zero;
         }
 
+        internal void SetAccumulatedShift(Vector3 shift)
+        {
+            accumulatedShift = shift;
+        }
+
         private void OnWorldShift(Vector3 delta)
         {
-            accumulatedShift -= delta;
+            // Raft subtracts `delta` from all world transforms during origin recentering,
+            // so restoring continuous coordinates requires adding `delta` back.
+            accumulatedShift += delta;
+            OnShiftChanged?.Invoke(delta);
         }
 
         internal Vector3 ToAbs(Vector3 unityPos)

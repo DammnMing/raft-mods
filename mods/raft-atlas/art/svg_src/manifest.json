@@ -1,0 +1,46 @@
+{
+  "license": "CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/)",
+  "source": "https://game-icons.net (https://github.com/game-icons/icons)",
+  "icons": {
+    "island_small": {
+      "repo_path": "delapouite/island.svg",
+      "author": "delapouite",
+      "file": "island_small.svg"
+    },
+    "island_big": {
+      "repo_path": "lorc/crags.svg",
+      "author": "lorc",
+      "file": "island_big.svg"
+    },
+    "island_pilot": {
+      "repo_path": "quoting/biplane.svg",
+      "author": "quoting",
+      "file": "island_pilot.svg"
+    },
+    "island_boat": {
+      "repo_path": "delapouite/ship-wreck.svg",
+      "author": "delapouite",
+      "file": "island_boat.svg"
+    },
+    "island_raft": {
+      "repo_path": "delapouite/raft.svg",
+      "author": "delapouite",
+      "file": "island_raft.svg"
+    },
+    "compass_rose": {
+      "repo_path": "lorc/compass.svg",
+      "author": "lorc",
+      "file": "compass_rose.svg"
+    },
+    "track_target": {
+      "repo_path": "delapouite/position-marker.svg",
+      "author": "delapouite",
+      "file": "track_target.svg"
+    },
+    "icon_center": {
+      "repo_path": "lorc/anchor.svg",
+      "author": "lorc",
+      "file": "icon_center.svg"
+    }
+  }
+}

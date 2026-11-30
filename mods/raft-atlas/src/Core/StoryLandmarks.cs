@@ -131,5 +131,24 @@ namespace RaftAtlas.Core
                     return zh ? "未知海域" : "Unknown Island";
             }
         }
+
+        internal static string RegularIslandSpriteKey(ChunkPointType type)
+        {
+            switch (type)
+            {
+                case ChunkPointType.Landmark_Small:
+                    return "island_small";
+                case ChunkPointType.Landmark_Big:
+                    return "island_big";
+                case ChunkPointType.Landmark_Pilot:
+                    return "island_pilot";
+                case ChunkPointType.Landmark_Boat:
+                    return "island_boat";
+                case ChunkPointType.Landmark_FloatingRaft:
+                    return "island_raft";
+                default:
+                    return "island_small";
+            }
+        }
     }
 }

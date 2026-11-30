@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0, 2026-11-30
+
+### Added
+- Redesigned the sea chart into a full-screen **Don't Starve: Shipwrecked** inspired dark-parchment canvas with a 2,200 m active sea radar boundary, dashed raft wake trail, compass rose, dynamic scale bar, and cursor-anchored smooth zooming.
+- Made all map icons interactive `MapEntity` objects with hover spring-scaling, floating tooltips, bottom-left detail/action cards, universal 3D tracking, and drag-and-drop marker repositioning with automatic snap-anchoring to Story Islands, Regular Islands, and the Raft.
+- Added distinct hand-drawn woodcut-ink icons for all 5 regular island types (`island_small`, `island_big`, `island_pilot`, `island_boat`, `island_raft`).
+
+### Fixed
+- Fixed the inverted `WorldShiftManager` sign bug (`accumulatedShift += delta`) and persisted/synced world shift offsets so markers and explored sea never drift after world recentering or reloads.
+- Automatically prunes expired fog cells and unloaded regular island / out-of-range sea pins beyond the active sea radius while keeping Story Island & Raft anchored pins permanently aligned.
+
 ## 0.1.7, 2026-11-30
 
 ### Changed

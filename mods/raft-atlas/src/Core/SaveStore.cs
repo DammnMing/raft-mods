@@ -16,6 +16,14 @@ namespace RaftAtlas.Core
         Camp = 3,
     }
 
+    public enum MarkerAnchorKind
+    {
+        Sea = 0,
+        StoryIsland = 1,
+        RegularIsland = 2,
+        Raft = 3,
+    }
+
     [Serializable]
     public sealed class AtlasMarker
     {
@@ -29,6 +37,15 @@ namespace RaftAtlas.Core
         public bool Tracked = true;
         public string Author = "";
         public long UpdatedAtUtc;
+
+        // Landmark / raft anchoring metadata
+        public MarkerAnchorKind AnchorKind = MarkerAnchorKind.Sea;
+        public int AnchorStoryType;
+        public float AnchorOffsetX;
+        public float AnchorOffsetZ;
+
+        // Runtime-only binding to a loaded regular island ChunkPoint instance
+        [NonSerialized] public int RuntimeIslandKey;
 
         public Vector3 GetAbsPos() => new Vector3(X, Y, Z);
 
@@ -56,7 +73,9 @@ namespace RaftAtlas.Core
     [Serializable]
     internal sealed class WorldSaveData
     {
-        public int SchemaVersion = 1;
+        public int SchemaVersion = 2;
+        public float ShiftX = 0f;
+        public float ShiftZ = 0f;
         public List<long> ExploredCells = new List<long>();
         public List<StoryIslandRecord> StoryIslands = new List<StoryIslandRecord>();
         public List<AtlasMarker> Markers = new List<AtlasMarker>();
@@ -69,6 +88,7 @@ namespace RaftAtlas.Core
 
         private readonly string worldsDir;
         private readonly object ioLock = new object();
+        private readonly List<long> pruneScratch = new List<long>();
         private volatile bool asyncSaveInFlight;
         private string currentWorldId;
         private bool dirty;
@@ -80,6 +100,8 @@ namespace RaftAtlas.Core
 
         internal int FogRevision { get; private set; }
         internal int MarkersRevision { get; private set; }
+        internal int LoadedSchemaVersion { get; private set; }
+        internal Vector3 SavedShift { get; private set; }
 
         internal SaveStore(string dataDir)
         {
@@ -102,6 +124,15 @@ namespace RaftAtlas.Core
             return Mathf.FloorToInt(coord / FogCellSize);
         }
 
+        internal void SetShift(Vector3 shift)
+        {
+            if ((SavedShift - shift).sqrMagnitude > 0.01f)
+            {
+                SavedShift = shift;
+                dirty = true;
+            }
+        }
+
         internal void LoadForWorld(string worldId)
         {
             if (string.IsNullOrEmpty(worldId)) worldId = "default";
@@ -110,6 +141,7 @@ namespace RaftAtlas.Core
             FlushIfDirty();
             ClearMemory();
             currentWorldId = worldId;
+            LoadedSchemaVersion = 2;
 
             try
             {
@@ -119,10 +151,21 @@ namespace RaftAtlas.Core
                 var data = JsonUtility.FromJson<WorldSaveData>(json);
                 if (data == null) return;
 
-                if (data.ExploredCells != null)
+                LoadedSchemaVersion = data.SchemaVersion;
+                if (data.SchemaVersion >= 2)
                 {
-                    for (int i = 0; i < data.ExploredCells.Count; i++)
-                        ExploredCells.Add(data.ExploredCells[i]);
+                    SavedShift = new Vector3(data.ShiftX, 0f, data.ShiftZ);
+                    if (data.ExploredCells != null)
+                    {
+                        for (int i = 0; i < data.ExploredCells.Count; i++)
+                            ExploredCells.Add(data.ExploredCells[i]);
+                    }
+                }
+                else
+                {
+                    // Legacy v1 saves had inverted WorldShift sign; discard corrupted fog and reset shift.
+                    SavedShift = Vector3.zero;
+                    dirty = true;
                 }
 
                 if (data.StoryIslands != null)
@@ -190,6 +233,34 @@ namespace RaftAtlas.Core
                 dirty = true;
             }
             return changed;
+        }
+
+        internal bool PruneExploredOutside(Vector3 centerAbs, float maxRadiusMeters)
+        {
+            if (ExploredCells.Count == 0) return false;
+            float maxSq = maxRadiusMeters * maxRadiusMeters;
+            pruneScratch.Clear();
+
+            foreach (long key in ExploredCells)
+            {
+                UnpackCell(key, out int cx, out int cz);
+                float wx = (cx + 0.5f) * FogCellSize;
+                float wz = (cz + 0.5f) * FogCellSize;
+                float dx = wx - centerAbs.x;
+                float dz = wz - centerAbs.z;
+                if (dx * dx + dz * dz > maxSq)
+                    pruneScratch.Add(key);
+            }
+
+            if (pruneScratch.Count == 0) return false;
+
+            for (int i = 0; i < pruneScratch.Count; i++)
+                ExploredCells.Remove(pruneScratch[i]);
+            pruneScratch.Clear();
+
+            FogRevision++;
+            dirty = true;
+            return true;
         }
 
         internal bool IsExplored(float absX, float absZ)
@@ -276,6 +347,11 @@ namespace RaftAtlas.Core
             return null;
         }
 
+        internal void MarkDirty()
+        {
+            dirty = true;
+        }
+
         internal void TickAutoSave()
         {
             if (!dirty || string.IsNullOrEmpty(currentWorldId)) return;
@@ -291,6 +367,7 @@ namespace RaftAtlas.Core
             asyncSaveInFlight = true;
 
             string worldId = currentWorldId;
+            Vector3 shiftCopy = SavedShift;
             long[] cellsCopy = new long[ExploredCells.Count];
             ExploredCells.CopyTo(cellsCopy);
 
@@ -323,6 +400,10 @@ namespace RaftAtlas.Core
                     Tracked = m.Tracked,
                     Author = m.Author,
                     UpdatedAtUtc = m.UpdatedAtUtc,
+                    AnchorKind = m.AnchorKind,
+                    AnchorStoryType = m.AnchorStoryType,
+                    AnchorOffsetX = m.AnchorOffsetX,
+                    AnchorOffsetZ = m.AnchorOffsetZ,
                 };
             }
 
@@ -330,7 +411,7 @@ namespace RaftAtlas.Core
             {
                 try
                 {
-                    WriteSnapshotToDisk(worldId, cellsCopy, storiesCopy, markersCopy);
+                    WriteSnapshotToDisk(worldId, shiftCopy, cellsCopy, storiesCopy, markersCopy);
                 }
                 catch (Exception e)
                 {
@@ -358,7 +439,7 @@ namespace RaftAtlas.Core
                     storiesCopy[si++] = rec;
 
                 var markersCopy = Markers.ToArray();
-                WriteSnapshotToDisk(currentWorldId, cellsCopy, storiesCopy, markersCopy);
+                WriteSnapshotToDisk(currentWorldId, SavedShift, cellsCopy, storiesCopy, markersCopy);
             }
             catch (Exception e)
             {
@@ -366,9 +447,9 @@ namespace RaftAtlas.Core
             }
         }
 
-        private void WriteSnapshotToDisk(string worldId, long[] cells, StoryIslandRecord[] stories, AtlasMarker[] markers)
+        private void WriteSnapshotToDisk(string worldId, Vector3 shift, long[] cells, StoryIslandRecord[] stories, AtlasMarker[] markers)
         {
-            string json = BuildSaveJson(cells, stories, markers);
+            string json = BuildSaveJson(shift, cells, stories, markers);
             string path = WorldFilePath(worldId);
             string tmp = path + ".tmp";
             lock (ioLock)
@@ -380,10 +461,12 @@ namespace RaftAtlas.Core
             }
         }
 
-        private static string BuildSaveJson(long[] cells, StoryIslandRecord[] stories, AtlasMarker[] markers)
+        private static string BuildSaveJson(Vector3 shift, long[] cells, StoryIslandRecord[] stories, AtlasMarker[] markers)
         {
-            var sb = new StringBuilder(1024 + cells.Length * 14 + markers.Length * 128);
-            sb.Append("{\"SchemaVersion\":1,\"ExploredCells\":[");
+            var sb = new StringBuilder(1024 + cells.Length * 14 + markers.Length * 160);
+            sb.Append("{\"SchemaVersion\":2,\"ShiftX\":").Append(shift.x.ToString("R", CultureInfo.InvariantCulture));
+            sb.Append(",\"ShiftZ\":").Append(shift.z.ToString("R", CultureInfo.InvariantCulture));
+            sb.Append(",\"ExploredCells\":[");
             for (int i = 0; i < cells.Length; i++)
             {
                 if (i > 0) sb.Append(',');
@@ -417,6 +500,10 @@ namespace RaftAtlas.Core
                 sb.Append(",\"Author\":\"");
                 AppendEscapedJson(sb, m.Author);
                 sb.Append("\",\"UpdatedAtUtc\":").Append(m.UpdatedAtUtc.ToString(CultureInfo.InvariantCulture));
+                sb.Append(",\"AnchorKind\":").Append(((int)m.AnchorKind).ToString(CultureInfo.InvariantCulture));
+                sb.Append(",\"AnchorStoryType\":").Append(m.AnchorStoryType.ToString(CultureInfo.InvariantCulture));
+                sb.Append(",\"AnchorOffsetX\":").Append(m.AnchorOffsetX.ToString("R", CultureInfo.InvariantCulture));
+                sb.Append(",\"AnchorOffsetZ\":").Append(m.AnchorOffsetZ.ToString("R", CultureInfo.InvariantCulture));
                 sb.Append('}');
             }
             sb.Append("]}");
@@ -451,6 +538,7 @@ namespace RaftAtlas.Core
             ExploredCells.Clear();
             StoryIslands.Clear();
             Markers.Clear();
+            SavedShift = Vector3.zero;
             dirty = false;
             FogRevision++;
             MarkersRevision++;

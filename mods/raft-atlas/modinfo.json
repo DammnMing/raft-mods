@@ -1,8 +1,8 @@
 {
   "name": "Raft Atlas",
   "author": "DammnMing",
-  "description": "航海图志（Raft Atlas）：2D 迷雾航海海图、顶部轻量滚动方位条、主线剧情岛剪影卡片、队友定位、右键标记及联机同步（M 开关海图，空格回中，Tab/Esc 关闭）。\n2D fog-of-war nautical map (M/Space/Tab), compass bar, story landmarks, teammate tracking, and shared waypoints.",
-  "version": "0.1.7",
+  "description": "航海图志（Raft Atlas）：《饥荒》风全屏手绘动态海图、独立可互动地标与标记锚定、航迹虚线、顶部轻量方位条及联机同步（M 开关海图，Space 回中，Tab/Esc 关闭）。\nDon't Starve styled full-screen nautical chart (M/Space/Tab), interactive landmarks, pinned waypoints & sync.",
+  "version": "0.2.0",
   "license": "GPL-3.0",
   "slug": "raft-atlas",
   "requiredByAllPlayers": false,

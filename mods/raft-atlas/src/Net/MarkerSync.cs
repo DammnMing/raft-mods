@@ -24,6 +24,8 @@ namespace RaftAtlas.Net
         internal const Messages MsgType = (Messages)30201;
 
         internal AtlasSyncKind Kind;
+        internal float ShiftX;
+        internal float ShiftZ;
         internal List<AtlasMarker> Markers = new List<AtlasMarker>();
         internal string RemoveId = "";
 
@@ -42,6 +44,11 @@ namespace RaftAtlas.Net
                 }
                 else if (Kind != AtlasSyncKind.Hello)
                 {
+                    if (Kind == AtlasSyncKind.FullSync)
+                    {
+                        bw.Write(ShiftX);
+                        bw.Write(ShiftZ);
+                    }
                     bw.Write(Markers.Count);
                     for (int i = 0; i < Markers.Count; i++)
                     {
@@ -56,6 +63,10 @@ namespace RaftAtlas.Net
                         bw.Write(m.Tracked);
                         bw.Write(m.Author ?? "");
                         bw.Write(m.UpdatedAtUtc);
+                        bw.Write((byte)m.AnchorKind);
+                        bw.Write(m.AnchorStoryType);
+                        bw.Write(m.AnchorOffsetX);
+                        bw.Write(m.AnchorOffsetZ);
                     }
                 }
                 bw.Flush();
@@ -84,10 +95,18 @@ namespace RaftAtlas.Net
                 }
                 if (msg.Kind == AtlasSyncKind.Hello) return msg;
 
+                if (msg.Kind == AtlasSyncKind.FullSync && ms.Position + 8 <= ms.Length)
+                {
+                    msg.ShiftX = reader.ReadSingle();
+                    msg.ShiftZ = reader.ReadSingle();
+                }
+
+                if (ms.Position + 4 > ms.Length) return msg;
                 int count = reader.ReadInt32();
                 if (count < 0 || count > 512) return msg;
                 for (int i = 0; i < count; i++)
                 {
+                    if (ms.Position >= ms.Length) break;
                     var m = new AtlasMarker
                     {
                         Id = reader.ReadString(),
@@ -101,6 +120,13 @@ namespace RaftAtlas.Net
                         Author = reader.ReadString(),
                         UpdatedAtUtc = reader.ReadInt64(),
                     };
+                    if (ms.Position + 13 <= ms.Length)
+                    {
+                        m.AnchorKind = (MarkerAnchorKind)reader.ReadByte();
+                        m.AnchorStoryType = reader.ReadInt32();
+                        m.AnchorOffsetX = reader.ReadSingle();
+                        m.AnchorOffsetZ = reader.ReadSingle();
+                    }
                     msg.Markers.Add(m);
                 }
             }
@@ -112,13 +138,15 @@ namespace RaftAtlas.Net
     {
         private static MarkerSync instance;
 
+        private readonly WorldCoords coords;
         private readonly SaveStore store;
         private readonly HashSet<ulong> knownPeers = new HashSet<ulong>();
         private bool helloSent;
         private float nextHelloTime;
 
-        internal MarkerSync(SaveStore store)
+        internal MarkerSync(WorldCoords coords, SaveStore store)
         {
+            this.coords = coords;
             this.store = store;
             instance = this;
         }
@@ -201,7 +229,12 @@ namespace RaftAtlas.Net
 
         private void SendFullToPeer(Raft_Network network, Network_UserId peerId)
         {
-            var msg = new AtlasSyncMessage { Kind = AtlasSyncKind.FullSync };
+            var msg = new AtlasSyncMessage
+            {
+                Kind = AtlasSyncKind.FullSync,
+                ShiftX = coords.ShiftOffset.x,
+                ShiftZ = coords.ShiftOffset.z,
+            };
             for (int i = 0; i < store.Markers.Count; i++)
             {
                 if (store.Markers[i].Shared)
@@ -297,6 +330,12 @@ namespace RaftAtlas.Net
                     break;
 
                 case AtlasSyncKind.FullSync:
+                    if (!Raft_Network.IsHost)
+                    {
+                        var hostShift = new Vector3(sync.ShiftX, 0f, sync.ShiftZ);
+                        coords.SetAccumulatedShift(hostShift);
+                        store.SetShift(hostShift);
+                    }
                     for (int i = 0; i < sync.Markers.Count; i++)
                     {
                         sync.Markers[i].Shared = true;

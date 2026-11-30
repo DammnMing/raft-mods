@@ -32,7 +32,8 @@ namespace RaftAtlas
             coords = new WorldCoords();
             store = new SaveStore(dataDir);
             tracker = new WorldTracker(coords, store);
-            sync = new MarkerSync(store);
+            sync = new MarkerSync(coords, store);
+            tracker.OnAutoRemovedSharedMarker += sync.BroadcastRemove;
             compassHud = new CompassBarHud(coords, tracker);
             mapOverlay = new AtlasMapOverlay(store, tracker, sync);
 

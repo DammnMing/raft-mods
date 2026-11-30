@@ -312,10 +312,19 @@ namespace RaftAtlas.Ui
             {
                 var m = markers[i];
                 if (!m.Tracked) continue;
-                float dist = HorizontalDist(m.GetAbsPos(), data.PlayerAbsPos);
+                Vector3 resolved = data.ResolveMarkerAbsPos(m, out bool anchorValid);
+                if (!anchorValid) continue;
+                float dist = HorizontalDist(resolved, data.PlayerAbsPos);
                 string title = string.IsNullOrEmpty(m.Name) ? "Marker" : m.Name;
-                PlaceWorldBadge(ref idx, cam, MarkerKey(m.Icon), m.GetAbsPos() + Vector3.up * 3f,
+                PlaceWorldBadge(ref idx, cam, MarkerKey(m.Icon), resolved + Vector3.up * 3f,
                     title, Mathf.RoundToInt(dist), Color.white);
+            }
+
+            if (data.TryResolveTrackedEntity(out Vector3 trackedPos, out string trackedLabel, out string trackedSprite, out Color trackedTint))
+            {
+                float dist = HorizontalDist(trackedPos, data.PlayerAbsPos);
+                PlaceWorldBadge(ref idx, cam, trackedSprite, trackedPos,
+                    trackedLabel, Mathf.RoundToInt(dist), trackedTint);
             }
 
             for (int i = idx; i < badgePool.Count; i++)
